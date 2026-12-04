@@ -88,6 +88,51 @@
 .account-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .account-grid>*,.account-form .skills-grid>*{min-width:0}
 .account-form input[type=file]{width:100%;min-width:0;max-width:100%}
+.bank-editor { margin-bottom: 12px; }
+.bank-editor input[type=search] { max-width: 30rem; }
+.bank-results-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  gap: 6px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.bank-results-list button {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 100%;
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 1px solid #786442;
+  background: #29241d;
+  color: #f5e5bd;
+  font: 17px/1.1 Scape, monospace;
+  text-align: left;
+  cursor: pointer;
+}
+.bank-results-list button:hover, .bank-results-list button:focus-visible { border-color: #ffcf00; }
+.bank-results-list img, #bank-quantity-form img { width: 28px; height: 28px; object-fit: contain; }
+.bank-results-list small, #bank-quantity-form small { margin: 0; font-size: 14px; color: #d3bf92; }
+#bank-quantity-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 14px;
+  padding: 8px;
+  background: #29241d;
+  border: 1px solid #786442;
+  color: #f5e5bd;
+}
+#bank-quantity-form p, #bank-quantity-form label { margin: 0; }
+#bank-quantity-form p:first-child { display: flex; align-items: center; gap: 8px; }
+#bank-quantity { max-width: 9rem; }
+.bank-edit-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+#bank-quantity-error { flex-basis: 100%; color: #ffaf93; }
+#bank-quantity-error:empty { display: none; }
 .gear-picker{max-height:calc(100dvh - 24px)}
 .picker-controls input,.picker-controls select{min-height:38px}
 .item-explanation-tooltip{scrollbar-gutter:stable}

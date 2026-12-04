@@ -1,5 +1,8 @@
 //! Private, device-local configurations. Public sharing uses `share::Setup` instead.
-use crate::{account::Snapshot, planner::Options};
+use crate::{
+    account::{Member, Snapshot},
+    planner::Options,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -49,6 +52,45 @@ impl Saved {
             self.options.switch_pins.clear();
             return (0, false);
         }
+        self.recheck_bank_gear()
+    }
+
+    pub fn set_bank_quantity(
+        &mut self,
+        id: i32,
+        quantity: u32,
+        name: &str,
+        edited_at: String,
+    ) -> Result<(usize, bool), String> {
+        if self.snapshot.source == "Demo" {
+            let name = if name.trim().is_empty() {
+                "Manual bank"
+            } else {
+                name.trim()
+            };
+            if name.len() > 30 || name == "@SHARED" {
+                return Err("Enter an account name of at most 30 characters.".into());
+            }
+            let mut member = Member {
+                name: name.into(),
+                ..Default::default()
+            };
+            member.set_bank_quantity(id, quantity)?;
+            return Ok(self.replace_bank(Snapshot {
+                members: vec![member],
+                selected: name.into(),
+                fetched_at: edited_at,
+                source: "Manual".into(),
+            }));
+        }
+        self.snapshot
+            .selected_mut()
+            .ok_or("Choose an account to edit its bank.")?
+            .set_bank_quantity(id, quantity)?;
+        Ok(self.recheck_bank_gear())
+    }
+
+    fn recheck_bank_gear(&mut self) -> (usize, bool) {
         let observed = self.snapshot.available(self.options.shared);
         let unavailable_pins = self
             .options

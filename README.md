@@ -6,7 +6,7 @@ An OSRS-style bossing planner for Ironmen. Find gear **you actually own**, keep 
 
 ## Start here
 
-1. Open **Your bank** and import your RuneLite bank export.
+1. Open **Your bank** to import a RuneLite export or add items in **Edit bank items**.
 2. Enter your levels, or look up your public skills.
 3. Pick an encounter and set your **maximum switches**.
 4. Click a gear or inventory slot to change items. Export with **Copy Inventory Setup**.
@@ -110,6 +110,8 @@ Recommendations use a bounded search. They are **not a proof of global BIS** or 
 ## Your bank stays private
 
 Bank imports are processed and saved locally in your browser. They are never uploaded. Public skill lookup sends only your requested RuneScape name to Wise Old Man.
+
+In **Edit bank items**, search by name or item ID, choose **Add** or **Edit**, and enter the total quantity in your bank. Use **0** to remove an item. The planner uses your edits immediately, and a fresh bank table replaces those quantities.
 
 Share links contain the encounter, carried gear, quantities, switches and combat preferences. They exclude your bank, account name and levels. **Private account backups do contain account data—keep those private.**
 

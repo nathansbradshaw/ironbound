@@ -2695,6 +2695,16 @@ fn act(action: &str) {
                 let notice = gear_equip_notice("Top result equipped using your ranking weights.", displaced);
                 s.notice(notice, false);
             }
+        } else if action == "recalculate-gear" {
+            if s.shared_setup.is_none() {
+                if let Some(preferences) = s.ranking_draft.take() {
+                    s.saved.options.ranking = preferences;
+                    s.saved.options.recommended = Some(false);
+                }
+                planner::recalculate(&s.saved.snapshot, &s.saved.options);
+                s.export_text = None;
+                s.notice("Gear recalculated using your current settings.", false);
+            }
         } else if action == "rank-apply" {
             s.saved.options.recommended = Some(false);
             if let Some(preferences) = s.ranking_draft.take() {
@@ -3355,6 +3365,9 @@ fn encounter_detail(s: &State, p: &Plan) -> String {
     );
     if boss == Boss::Toa {
         html.push_str(&format!("<label class=\"raid-control\">Raid level <input id=\"raid-level\" type=\"number\" min=\"0\" max=\"150\" value=\"{}\" title=\"Solo, path level 0. Supports levels 0–150; invocation mechanics remain partial.\"></label>",s.saved.options.raid_level));
+    }
+    if s.shared_setup.is_none() && !crate::sailing::active(&s.saved.options) {
+        html.push_str(&button("recalculate-gear", "Recalculate gear", "text-button"));
     }
     html.push_str("</div>");
     if s.shared_setup.is_none()

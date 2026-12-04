@@ -102,6 +102,7 @@ pub fn tiers(style: &str, slot: usize) -> Vec<&'static Gear> {
             "Twisted buckler",
             "Dragonfire ward",
             "Odium ward",
+            "Antler guard",
             "Book of law",
             "Unholy book",
         ],

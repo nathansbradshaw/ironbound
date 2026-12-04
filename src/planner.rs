@@ -1526,6 +1526,14 @@ fn equipment_tiebreak(set: &[Option<i32>], style: &str) -> (i32, i32, i32) {
 }
 
 pub fn plan(snapshot: &Snapshot, options: &Options) -> Plan {
+    plan_with_cache(snapshot, options, false)
+}
+
+pub fn recalculate(snapshot: &Snapshot, options: &Options) -> Plan {
+    plan_with_cache(snapshot, options, true)
+}
+
+fn plan_with_cache(snapshot: &Snapshot, options: &Options, refresh: bool) -> Plan {
     // Manual confirmations never influence gear selection or packing.
     let mut options = options.clone();
     options.confirmations.clear();
@@ -1538,12 +1546,14 @@ pub fn plan(snapshot: &Snapshot, options: &Options) -> Plan {
     options.sailing = Default::default();
     let key = serde_json::to_string(&(snapshot, &options)).unwrap_or_default();
     thread_local! {static CACHE:std::cell::RefCell<std::collections::VecDeque<(String,Plan)>>=const{std::cell::RefCell::new(std::collections::VecDeque::new())};}
-    if let Some(p) = CACHE.with(|c| {
-        c.borrow()
-            .iter()
-            .find(|(k, _)| k == &key)
-            .map(|(_, p)| p.clone())
-    }) {
+    if !refresh
+        && let Some(p) = CACHE.with(|c| {
+            c.borrow()
+                .iter()
+                .find(|(k, _)| k == &key)
+                .map(|(_, p)| p.clone())
+        })
+    {
         return p;
     }
     let mut result = plan_uncached(snapshot, &options, None);
@@ -1568,6 +1578,9 @@ pub fn plan(snapshot: &Snapshot, options: &Options) -> Plan {
     }
     CACHE.with(|c| {
         let mut c = c.borrow_mut();
+        if refresh {
+            c.retain(|(cached_key, _)| cached_key != &key);
+        }
         if c.len() >= 8 {
             c.pop_front();
         }

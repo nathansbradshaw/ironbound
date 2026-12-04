@@ -580,6 +580,9 @@ impl Model {
         let mut foods = Vec::new();
         let mut potions = Vec::new();
         let mut notes = Vec::new();
+        if encounter == Encounter::Vorkath && p.checks.iter().any(|check| check.name == crate::vorkath::BOLT_SWITCH) {
+            notes.push("The simulation uses the equipped bolts throughout. Switch from ruby to diamond manually in-game.".into());
+        }
         for item in &p.inventory {
             if let Some((_, instant, delayed, bites)) =
                 crate::supplies::food_healing(item.id, member.level("Hitpoints"))

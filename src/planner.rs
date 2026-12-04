@@ -2263,6 +2263,8 @@ fn plan_uncached(snapshot: &Snapshot, options: &Options, huey_tail_seed: Option<
     }
     drop(reserve);
     crate::vorkath::pack(&mut out, options, m, &owned, &mut allocated);
+    crate::vorkath::pack_bolts(&mut out, options, m, &owned, &mut allocated);
+    crate::vorkath::pack_protection(&mut out, options, m, &owned, &mut allocated);
     crate::slayer::pack_supplies(&mut out, options, &owned, &mut allocated);
     let styles: Vec<_> = std::iter::once(primary)
         .chain(sets.iter().map(|(style, _)| *style))
@@ -2393,7 +2395,7 @@ fn plan_uncached(snapshot: &Snapshot, options: &Options, huey_tail_seed: Option<
         out.inventory.pop();
     }
     crate::slayer::check_plan(&mut out, options, m);
-    crate::vorkath::check(&mut out, options, m, &spell_runes);
+    crate::vorkath::check(&mut out, options, m, &owned, &spell_runes);
     if let Some(profile) = profile {
         for role in profile.supply_roles.iter().filter(|r| r.required) {
             let packed = out

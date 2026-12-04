@@ -3327,7 +3327,8 @@ fn render_with_edit(edit: Option<&str>) {
         html.push_str("<nav class=\"planner-tabs\" aria-label=\"Planner sections\">");
         if crate::raids::for_targets(&options.targets).is_some() {html.push_str(&format!("<button class=\"workspace-tab {}\" data-action=\"view:raid\" aria-pressed=\"{}\">Raid setup</button>",if s.view=="raid" {"active"} else {""},s.view=="raid"));}
         if crate::sailing::active(options) {html.push_str(&format!("<button class=\"workspace-tab {}\" data-action=\"view:boat\" aria-pressed=\"{}\">Boat setup</button>",if s.view=="boat" {"active"}else{""},s.view=="boat"));}
-        for (view,label) in [("loadout","Gear"),("combat","Combat"),("prepare","Preparation")] {let disabled=if view=="combat"&&s.shared_setup.is_some(){"disabled title=\"Rebuild using your items to calculate combat stats\""}else{""};html.push_str(&format!("<button class=\"workspace-tab {}\" data-action=\"view:{view}\" aria-pressed=\"{}\" {disabled}>{label}{}</button>",if s.view==view{"active"}else{""},s.view==view,if view=="prepare"&&!plan.missing.is_empty(){format!(" <span class=\"issue-count\">{}</span>",plan.missing.len())}else{String::new()}));}
+        let trip_issues = plan.missing.len() + plan.checks.iter().filter(|check| check.state == Some(false)).count();
+        for (view,label) in [("loadout","Gear"),("combat","Combat"),("prepare","Preparation")] {let disabled=if view=="combat"&&s.shared_setup.is_some(){"disabled title=\"Rebuild using your items to calculate combat stats\""}else{""};html.push_str(&format!("<button class=\"workspace-tab {}\" data-action=\"view:{view}\" aria-pressed=\"{}\" {disabled}>{label}{}</button>",if s.view==view{"active"}else{""},s.view==view,if view=="prepare"&&trip_issues>0{format!(" <span class=\"issue-count\">{trip_issues}</span>")}else{String::new()}));}
         html.push_str("</nav><section class=\"workspace-view\">");
         match s.view.as_str(){
             "raid" if crate::raids::for_targets(&options.targets).is_some()=>{html.push_str(&raid_rooms(&s));},
@@ -3692,11 +3693,26 @@ fn inventory_panel(s: &State, p: &Plan) -> String {
         .filter(|item| item.id > 0 && item.quantity > 0)
         .count();
     let mut html = format!(
-        "<section class=\"panel packing-panel\"><div class=\"panel-heading\"><h2>{} Inventory</h2><span class=\"slot-count {}\">{} / 28 slots</span></div><div class=\"packing-body\"><div class=\"inventory-grid\">",
+        "<section class=\"panel packing-panel\"><div class=\"panel-heading\"><h2>{} Inventory</h2><span class=\"slot-count {}\">{} / 28 slots</span></div><div class=\"packing-body\">",
         image(385),
         if inventory.len() > 28 { "over" } else { "" },
         occupied
     );
+    let mut failed_checks = p.checks.iter().filter(|check| check.state == Some(false)).peekable();
+    if !p.missing.is_empty() || failed_checks.peek().is_some() {
+        html.push_str("<section class=\"packing-alert\" aria-label=\"Missing items and preparation checks\"><h3>Missing items and checks</h3><ul>");
+        for missing in &p.missing {
+            html.push_str(&format!("<li>{}</li>", esc(missing)));
+        }
+        for check in failed_checks {
+            html.push_str(&format!("<li><strong>{}</strong><br>{}</li>", esc(&check.name), esc(&check.detail)));
+        }
+        html.push_str("</ul></section>");
+    }
+    if let Some(bolts) = p.checks.iter().find(|check| check.name == crate::vorkath::BOLT_SWITCH && check.state == Some(true)) {
+        html.push_str(&format!("<p class=\"small-note\">{}</p>", esc(&bolts.detail)));
+    }
+    html.push_str("<div class=\"inventory-grid\">");
     for i in 0..28 {
         let item = inventory.get(i).filter(|p| p.id > 0 && p.quantity > 0);
         let explanation = item
@@ -3734,17 +3750,6 @@ fn inventory_panel(s: &State, p: &Plan) -> String {
             || !s.saved.options.inventory_quantities.is_empty())
     {
         html.push_str(&format!("<p class=\"small-note\">Manual inventory edits are kept when gear changes. Resolve conflicts below or {}.</p>", button("reset-all-inventory", "Reset inventory edits", "text-button")));
-    }
-    if !p.missing.is_empty() {
-        html.push_str(&format!(
-            "<details class=\"missing-list\"><summary>{} trip item{} to review</summary><ul>",
-            p.missing.len(),
-            if p.missing.len() == 1 { "" } else { "s" }
-        ));
-        for missing in &p.missing {
-            html.push_str(&format!("<li>{}</li>", esc(missing)));
-        }
-        html.push_str("</ul></details>");
     }
     html.push_str("<details class=\"assumptions\"><summary>Trip notes</summary><ul>");
     for w in &p.warnings {

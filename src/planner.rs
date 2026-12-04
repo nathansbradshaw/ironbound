@@ -337,7 +337,9 @@ impl Options {
     }
 
     pub fn gear_override_key(&self, style: &str, slot: usize) -> String {
-        let style = if self.fewer_switches && [0, 1, 2, 9, 10, 12].contains(&slot) {
+        let style = if self.fewer_switches && [0, 1, 2, 9, 10, 12].contains(&slot)
+            && !crate::slayer::protected_slot(self, style, slot)
+        {
             primary_style(self)
         } else {
             style
@@ -758,7 +760,9 @@ pub fn equipment_for_style(
             options,
         );
         for slot in [0, 1, 2, 9, 10, 12] {
-            set[slot] = primary[slot];
+            if !crate::slayer::protected_slot(options, style, slot) {
+                set[slot] = primary[slot];
+            }
         }
     }
     set
@@ -854,6 +858,7 @@ pub(crate) fn effective_options(
         options.gear_overrides.get(key) == Some(id)
             && observed.get(id).is_some_and(|&quantity| quantity > 0)
     });
+    crate::slayer::protect(&mut options, m, owned);
     options
 }
 fn style_set(
@@ -1835,9 +1840,11 @@ fn plan_uncached(snapshot: &Snapshot, options: &Options, huey_tail_seed: Option<
         sets.push(("Magic", magic.clone()));
     }
     if options.fewer_switches {
-        for (_, set) in &mut sets {
+        for (style, set) in &mut sets {
             for slot in [0, 1, 2, 9, 10, 12] {
-                set[slot] = out.equipment[slot];
+                if !crate::slayer::protected_slot(options, style, slot) {
+                    set[slot] = out.equipment[slot];
+                }
             }
         }
     }
@@ -2240,6 +2247,7 @@ fn plan_uncached(snapshot: &Snapshot, options: &Options, huey_tail_seed: Option<
         reserve(12625, 1, "Stamina", false);
     }
     drop(reserve);
+    crate::slayer::pack_supplies(&mut out, options, &owned, &mut allocated);
     let styles: Vec<_> = std::iter::once(primary)
         .chain(sets.iter().map(|(style, _)| *style))
         .collect();
@@ -2368,6 +2376,7 @@ fn plan_uncached(snapshot: &Snapshot, options: &Options, huey_tail_seed: Option<
     while out.inventory.last().is_some_and(|p| p.quantity == 0) {
         out.inventory.pop();
     }
+    crate::slayer::check_plan(&mut out, options, m);
     if let Some(profile) = profile {
         for role in profile.supply_roles.iter().filter(|r| r.required) {
             let packed = out

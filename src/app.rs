@@ -1452,6 +1452,7 @@ pub fn start() -> Result<(), JsValue> {
             "rotation-death-charge",
             "rotation-death-expiry",
             "allow-void",
+            "shayzien-helmet",
             "safety",
             "prayer-weight",
             "member",
@@ -1732,6 +1733,11 @@ pub fn start() -> Result<(), JsValue> {
                             }
                         }
                     }
+                }
+                "shayzien-helmet" => {
+                    s.saved.options.combat.shayzien_helmet = el
+                        .dyn_ref::<HtmlInputElement>()
+                        .is_some_and(|e| e.checked());
                 }
                 "allow-void" => {
                     s.saved.options.exclude_void = !el
@@ -3322,6 +3328,18 @@ fn encounter_detail(s: &State, p: &Plan) -> String {
     if crate::huey::active(&s.saved.options) {
         html.push_str(&huey_controls(s.saved.options.huey, s.shared_setup.is_some()));
     }
+    if crate::slayer::targets_any(&s.saved.options, crate::slayer::SHAMANS) {
+        html.push_str("<div class=\"encounter-strategy\"><p>Farm the <a href=\"https://oldschool.runescape.wiki/w/Dragon_warhammer\" target=\"_blank\" rel=\"noopener noreferrer\">dragon warhammer</a>. Tier 5 Shayzien armour blocks the acid hit. Bring a poison cure.</p>");
+        if s.shared_setup.is_none() {
+            let checked = if s.saved.options.combat.shayzien_helmet { "checked" } else { "" };
+            html.push_str(&format!("<label><input id=\"shayzien-helmet\" type=\"checkbox\" {checked}> Captain Cleive unlocked my Slayer helmet protection</label><p class=\"small-note\">Requires the hard Kourend &amp; Kebos Diary and Shayzien helm (5) in your collection log.</p>"));
+        }
+        html.push_str("</div>");
+    } else if let Some(entry) = selected_encounter(&s.saved.options)
+        .and_then(|entry| crate::slayer::encounter(&entry.name))
+    {
+        html.push_str(&format!("<p class=\"plan-coverage\">{}</p>", esc(entry.note)));
+    }
     if s.shared_setup.is_some() {
         html.push_str(
             "<p class=\"plan-coverage\">Shared setup · rebuild with your bank to compare</p>",
@@ -3959,6 +3977,7 @@ fn bestiary_assessments(s: &State) -> Vec<crate::bestiary::Assessment> {
         s.saved.options.shared,
         &s.saved.options.excluded,
         s.saved.options.exclude_void,
+        s.saved.options.combat.shayzien_helmet,
         s.scaredy_cat,
         s.filler_cap,
     ))
@@ -4085,6 +4104,7 @@ fn encounter_results(s: &State) -> String {
                 return false;
             }
             let matches = e.name.to_lowercase().contains(&query)
+                || crate::slayer::encounter(&e.name).is_some_and(|entry| entry.search_terms.contains(&query))
                 || crate::encounters::groups()
                     .iter()
                     .filter(|g| g.name == e.name)
@@ -4117,6 +4137,10 @@ fn encounter_results(s: &State) -> String {
                 .readiness
                 .cmp(&assessments[*b].readiness)
                 .then_with(|| ea.name.cmp(&eb.name))
+        });
+    } else if s.encounter_filter == "Slayer" {
+        entries.sort_by_key(|(_, entry)| {
+            crate::slayer::ENCOUNTERS.iter().position(|slayer| slayer.name == entry.name)
         });
     }
     let mut html = String::new();
@@ -7189,7 +7213,9 @@ fn ranked_gear(s: &State) -> (Vec<GearChoice>, Vec<&'static str>) {
                         || rule.family.ammo.is_empty()
                         || rule.family.ammo.contains(&g.id)
                 });
-            let reason = if !compatible {
+            let reason = if !crate::slayer::fits_protected_setup(&s.saved.options, style, slot, g.id) {
+                Some("Does not provide this encounter's protection")
+            } else if !compatible {
                 Some("Incompatible with the equipped weapon")
             } else if !planner::can_use(g.id, member) {
                 Some("Skill requirements unmet or unconfirmed")
@@ -7417,6 +7443,9 @@ fn bis_scale(s: &State) -> String {
         return String::new();
     };
     let style = comparison_style(s);
+    if crate::slayer::protected_slot(&s.saved.options, style, slot) {
+        return "<p class=\"picker-note\">Use the encounter's protective gear in this slot. See the Wiki guide for how to obtain it.</p>".into();
+    }
     let p = s.plan();
     let set = planned_style(s, &p, style);
     let owned = s.saved.snapshot.available(s.saved.options.shared);
@@ -7430,7 +7459,10 @@ fn bis_scale(s: &State) -> String {
     let mut html = String::from(
         "<h3>BIS & upgrade scale</h3><p class=\"picker-note\">Reviewed main-game progression examples. Exact order depends on your target, attack style and other gear; this is not a global BIS proof. Unowned items can become upgrade goals.</p><div class=\"bis-items\">",
     );
-    for (rank, g) in choices.into_iter().enumerate() {
+    for (rank, g) in choices.into_iter()
+        .filter(|g| crate::slayer::fits_protected_setup(&s.saved.options, style, slot, g.id))
+        .enumerate()
+    {
         let have = owned.contains_key(&g.id);
         let trial = trial_gear(&set, slot, g.id);
         let dps = comparison_monster(s)

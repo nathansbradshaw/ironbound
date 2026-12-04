@@ -26,6 +26,8 @@ pub struct Settings {
     pub ranged_stance: String,
     pub kandarin_diary: bool,
     pub slayer_targets: std::collections::BTreeSet<i32>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub shayzien_helmet: bool,
     pub soulreaper_stacks: u32,
     pub bulwark_block: bool,
     pub obligator_style: String,
@@ -56,6 +58,7 @@ impl Default for Settings {
             ranged_stance: "Rapid".into(),
             kandarin_diary: false,
             slayer_targets: Default::default(),
+            shayzien_helmet: false,
             soulreaper_stacks: 0,
             bulwark_block: false,
             obligator_style: "Thrust accurate".into(),

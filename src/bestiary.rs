@@ -22,9 +22,10 @@ pub const FILTERS: [&str; 12] = [
     "Groups",
     "All",
 ];
-pub const CATEGORY_FILTERS: [&str; 8] = [
+pub const CATEGORY_FILTERS: [&str; 9] = [
     "For you",
     "Bosses",
+    "Slayer",
     "Quest bosses",
     "Raids",
     "Groups",
@@ -202,6 +203,15 @@ struct Profile {
     note: &'static str,
 }
 fn profile(name: &str) -> Option<Profile> {
+    if let Some(entry) = crate::slayer::encounter(name) {
+        return Some(Profile {
+            level: if entry.level >= 70 { 65 } else { 55 },
+            prayer: 43,
+            styles: entry.styles,
+            slayer: entry.level,
+            note: entry.note,
+        });
+    }
     if let Some(quest) = crate::quest_bosses::profile(name) {
         let styles: &'static [&'static str] = match quest
             .styles
@@ -286,12 +296,6 @@ fn profile(name: &str) -> Option<Profile> {
             &["Magic"],
             0,
             "Vulnerable-body Magic gear baseline with the per-splat limiter. Song of the Elves access, healing beams, clones, movement, near-max-HP special and full-fight supplies are not scored.",
-        ),
-        "Turoths" | "Kurasks" => (
-            if name == "Turoths" { 55 } else { 65 },
-            &["Melee", "Ranged", "Magic"],
-            if name == "Turoths" { 55 } else { 70 },
-            "Ordinary mob gear baseline with required leaf-bladed, broad ammunition or Magic Dart equipment. The best usable owned style is screened; Slayer access, task, superior encounters and full-trip supplies remain separate.",
         ),
         "Scurrius" | "Obor" | "Bryophyta" => (
             50,
@@ -616,6 +620,10 @@ fn assess_gear_catalog(snapshot: &Snapshot, preferences: &Options) -> Vec<Assess
         excluded: preferences.excluded.clone(),
         exclude_void: preferences.exclude_void,
         recommended: Some(false),
+        combat: crate::defence::Settings {
+            shayzien_helmet: preferences.combat.shayzien_helmet,
+            ..Default::default()
+        },
         ..Default::default()
     };
     let mut owned = snapshot.available(options.shared);
@@ -657,6 +665,30 @@ fn assess_gear_catalog(snapshot: &Snapshot, preferences: &Options) -> Vec<Assess
         let supplied = provided_stock.as_ref().is_some_and(|(_, supplied)| *supplied);
         let owned = provided_stock.as_ref().map(|(stock, _)| stock).unwrap_or(&owned);
         let mut entry_sets = sets.clone();
+        if let Some((id, _)) = crate::slayer::encounter(&entry.name).and_then(|e| e.baseline) {
+            let mut trial = options.clone();
+            entry_sets.retain(|(style, _)| p.styles.contains(&rules::base_style(style)));
+            for (style, set) in &mut entry_sets {
+                trial.targets = vec![planner::Target { id, style: (*style).into() }];
+                *set = planner::equipment_for_style(snapshot, &trial, style);
+            }
+            let missing = entry_sets.first().map(|(_, set)| {
+                crate::slayer::missing_gear(id, set, &options.combat)
+            }).unwrap_or_default();
+            let reason = if !missing.is_empty() {
+                Some(format!("Protection needed: {}.", missing.join(", ")))
+            } else if crate::slayer::SHAMANS.contains(&id) && !crate::slayer::SHAMAN_ANTIPOISON.iter().any(|item| owned.contains_key(item)) {
+                Some("Bring a poison cure even with full Shayzien protection.".into())
+            } else if crate::slayer::GARGOYLES.contains(&id) && !crate::slayer::GARGOYLE_TOOLS.iter().any(|item| owned.contains_key(item)) {
+                Some("A finishing hammer is needed.".into())
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                return Assessment { readiness: Readiness::Struggle, requirements: Requirements::default(),
+                    reason, detail: p.note.into(), wilderness: false, preview: None };
+            }
+        }
         if entry.name == crate::royal_titans::NAME {
             let titan_options = Options {
                 targets: entry.targets.clone(),

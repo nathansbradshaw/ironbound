@@ -466,6 +466,7 @@ pub fn equipment(
             g.slot == planner::SLOT_KEYS[slot]
                 && owned.get(&g.id).copied().unwrap_or(0) > 0
                 && planner::can_use(g.id, &member)
+                && crate::slayer::fits_protected_setup(o, &c.style, slot, g.id)
                 && c.set[slot] != Some(g.id)
         })
         .take(128)

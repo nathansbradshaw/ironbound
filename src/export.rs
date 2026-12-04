@@ -119,6 +119,12 @@ pub fn inventory_setup(plan: &Plan, options: &Options, _account: &str) -> Result
     if crate::royal_titans::active(options) {
         notes.push_str(&format!(" Royal Titans strategy: {}.", options.royal_titans.label()));
     }
+    if crate::slayer::targets_any(options, crate::slayer::SHAMANS) {
+        notes.push_str(" Lizardman shamans: full tier 5 Shayzien protection and a poison cure are planned. Use Protect from Missiles at range and move away from jumps and spawns. The Settlement caves require a Lizardmen task.");
+        if options.combat.shayzien_helmet {
+            notes.push_str(" Slayer helmet substitution assumes the hard Kourend & Kebos Diary and Captain Cleive unlock.");
+        }
+    }
     if crate::huey::active(options) {
         notes.push_str(&format!(
             " Hueycoatl: {} in arena. Summit prayer: {}. Pillars: {}. {}",

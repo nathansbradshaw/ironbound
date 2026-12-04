@@ -1,5 +1,25 @@
 # Monster mechanics backlog
 
+## Slayer and guide-backed monsters
+
+The Slayer category starts with [Lizardman shaman](https://oldschool.runescape.wiki/w/Lizardman_shaman/Strategies),
+followed by [Basilisk Knights](https://oldschool.runescape.wiki/w/Basilisk_Knight/Strategies),
+[Dust devils](https://oldschool.runescape.wiki/w/Slayer_task/Dust_devils) and
+[Gargoyles](https://oldschool.runescape.wiki/w/Slayer_task/Gargoyles). Existing
+[Kurask](https://oldschool.runescape.wiki/w/Slayer_task/Kurask) and
+[Turoth](https://oldschool.runescape.wiki/w/Slayer_task/Turoth) templates are listed there too.
+Protected loadouts keep owned Shayzien pieces, face protection or a mirror
+shield selected as appropriate. Preparation checks worn gear and inventory
+after manual changes. Raw attack estimates leave special attacks, spawn
+timing, crowd control and trip duration unmodelled.
+
+Continue through Slayer assignments with strategy guides first. Review
+Aberrant spectres, Skeletal and Fossil Island wyverns, then Karuulm tasks.
+For each entry, record the NPC variant, location, combat-level and task
+gates, required equipment and what the player gains by farming it. Extend
+the same catalog to guide-backed non-Slayer monsters once the Slayer batch
+is covered.
+
 Latest raid follow-up, 13 November 2026: 194 declared Nex/raid attack states and
 nine gear references, including normal/CM Chambers, normal/Hard Theatre,
 recorded-defence Archive and fixed solo-300 Expert ToA. [Scope, sources and

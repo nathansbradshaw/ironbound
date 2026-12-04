@@ -397,6 +397,9 @@ impl Entry {
         crate::quest_bosses::profile(&self.name).map(|p| p.quest.as_str())
     }
     pub fn guide_url(&self) -> String {
+        if let Some(slayer) = crate::slayer::encounter(&self.name) {
+            return format!("https://oldschool.runescape.wiki/w/{}", slayer.guide);
+        }
         if self.category() == "Sailing" {
             return format!(
                 "https://oldschool.runescape.wiki/w/{}",
@@ -435,6 +438,9 @@ impl Entry {
             && self.targets.iter().zip(targets).all(|(a, b)| a.id == b.id)
     }
     pub fn category(&self) -> &'static str {
+        if crate::slayer::encounter(&self.name).is_some() {
+            return "Slayer";
+        }
         if self.quest().is_some() {
             return "Quest bosses";
         }
@@ -505,6 +511,15 @@ pub fn catalog() -> &'static [Entry] {
             let note=if !bank_equipment {"Uses encounter-specific equipment or skilling mechanics; bank combat-gear optimization is not applicable yet.".into()} else if unverified_mode {"This mode needs dedicated raid scaling. Use the base-mode packing template; mode-specific optimization is not supported yet.".into()} else if let Some(g)=group {g.note.clone()} else if targets.is_empty(){"Listed in the boss catalog, but a verified combat target mapping is still missing. Use monster search when the target becomes available.".into()} else {"One recorded attack window, not a complete phase list. Editable starting styles use recorded defences; check immunities and add other forms through monster search. Basic attack estimates do not imply a fully simulated fight.".into()};
             entries.push(Entry{name,targets,note,bank_equipment});
         }
+        entries.extend(crate::slayer::ENCOUNTERS.iter().filter_map(|entry| {
+            let (id, style) = entry.baseline?;
+            Some(Entry {
+                name: entry.name.into(),
+                targets: vec![Target { id, style: style.into() }],
+                note: entry.note.into(),
+                bank_equipment: true,
+            })
+        }));
         entries.extend(crate::sailing::entries());
         entries.sort_by(|a,b|a.name.cmp(&b.name));entries
     })

@@ -267,6 +267,11 @@ pub(crate) fn calculate_mode(
     if !settings.valid() {
         return Err("Invalid combat settings.".into());
     }
+    if crate::slayer::DUST_DEVILS.contains(&crate::encounters::source_npc_id(monster.id))
+        && !crate::slayer::missing_gear(monster.id, set, settings).is_empty()
+    {
+        return Err("Wear a facemask or Slayer helmet before comparing Dust devil DPS.".into());
+    }
     if mode!=AttackMode::Normal && crate::encounters::window(monster.id).is_some_and(|w|w.raid_scale.is_some()||w.hp_probe.is_some()||w.comparison_weapon.is_some()||w.npc_id==11278) {
         return Err("Special-attack ordering and timing are unverified for this raid comparison.".into());
     }

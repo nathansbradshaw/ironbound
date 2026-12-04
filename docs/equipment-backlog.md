@@ -4,6 +4,9 @@ Requested 13 November 2026. Catalog presence and ordinary stats do not establish
 support for a passive, set effect, special attack or trip model. Formula,
 browser, live-calculator and gameplay evidence remain separate.
 
+See the [item catalog audit](item-catalog.md) for snapshot coverage and commands
+that report equipment IDs with missing attack rules.
+
 ## 1. Incorrectly blocked Berserker rings
 
 - [x] Remove the unsupported-passive gate for imbued IDs 25264 and 26770.

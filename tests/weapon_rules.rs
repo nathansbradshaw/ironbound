@@ -260,3 +260,43 @@ fn spell_tiers_and_family_enumeration_are_data_driven() {
     assert!(rules::family_ids("partisan").contains(&30891));
     assert!(rules::family_ids("missing").is_empty());
 }
+
+#[test]
+fn early_game_crossbows_only_offer_their_compatible_ammo() {
+    for (weapon, ammo, level, ticks) in [(8880, 8882, 28, 4), (10156, 10159, 50, 3)] {
+        assert!(!planner::can_use(weapon, &member(level - 1)));
+        let eligible = member(level);
+        assert!(planner::can_use(weapon, &eligible));
+        assert!(planner::can_use(ammo, &eligible));
+        let mut loadout = set(weapon);
+        loadout[13] = Some(ammo);
+        let attack = combat::calculate(&eligible, &loadout, "Ranged", target(6766), "").unwrap();
+        assert_eq!(attack.attack_ticks, ticks);
+
+        for incompatible in [9242, 28872] {
+            loadout[13] = Some(incompatible);
+            assert!(combat::calculate(&eligible, &loadout, "Ranged", target(6766), "").is_err());
+        }
+    }
+}
+
+#[test]
+fn painted_weapon_requirements_and_attacks_match_their_starter_variants() {
+    for (starter, painted, style, ammo) in [
+        (1277, 34766, "Stab", None),
+        (841, 34772, "Ranged", Some(884)),
+    ] {
+        let m = member(1);
+        assert!(planner::can_use(painted, &m));
+        let mut expected_set = set(starter);
+        expected_set[13] = ammo;
+        let expected = combat::calculate(&m, &expected_set, style, target(6766), "").unwrap();
+        expected_set[3] = Some(painted);
+        let actual = combat::calculate(&m, &expected_set, style, target(6766), "").unwrap();
+        assert_eq!(actual.attack_roll, expected.attack_roll);
+        assert_eq!(actual.attack_ticks, expected.attack_ticks);
+        assert_eq!(actual.max_hit, expected.max_hit);
+    }
+    assert!(planner::can_use(34762, &Member::default()));
+    assert!(planner::can_use(34769, &member(1)));
+}

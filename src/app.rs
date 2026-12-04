@@ -7427,11 +7427,13 @@ struct GearChoice {
     metrics: crate::ranking::Metrics,
     score: Option<f64>,
     reason: Option<String>,
+    slayer_ammo: Option<i32>,
+    slayer_seconds: Option<f64>,
 }
 
 impl GearChoice {
     fn is_ranked(&self) -> bool {
-        self.usable && self.score.is_some()
+        self.usable && (self.slayer_seconds.is_some() || self.score.is_some())
     }
 
     fn matches_search(&self, query: &str) -> bool {
@@ -7464,6 +7466,12 @@ fn ranked_gear(s: &State) -> (Vec<GearChoice>, Vec<&'static str>) {
     let p = s.plan();
     let set = planned_style(s, &p, style);
     let owned = s.saved.snapshot.available(s.saved.options.shared);
+    let options = &s.saved.options;
+    let practical = [3, 13].contains(&slot)
+        && style == "Ranged"
+        && s.ranking_draft.is_none()
+        && crate::recommendation::enabled(options)
+        && crate::slayer::routine_ranged(options);
     // Rank the entire usable pool. Searching must not change scores or relative order.
     let mut items: Vec<_> = planner::equipment()
         .iter()
@@ -7501,18 +7509,28 @@ fn ranked_gear(s: &State) -> (Vec<GearChoice>, Vec<&'static str>) {
             } else {
                 style
             };
-            if slot == 3
-                && trial_style == "Ranged"
-                && !crate::rules::ammo_ids(g.id).contains(&trial[13].unwrap_or(0))
-            {
-                trial[13] = crate::rules::ammo_ids(g.id)
-                    .iter()
-                    .copied()
-                    .filter(|id| {
-                        owned.get(id).copied().unwrap_or(0) >= s.saved.options.combat.ammo_shots
-                            && planner::can_use(*id, member)
-                    })
-                    .max_by(|a, b| {
+            if slot == 3 && trial_style == "Ranged" {
+                let allowed = crate::rules::ammo_ids(g.id);
+                let keep_ammo = trial[13].is_some_and(|id| allowed.contains(&id))
+                    && (!practical || options.gear_overrides.contains_key("Ranged:13"));
+                let ammo = allowed.iter().copied().filter(|id| {
+                    owned.get(id).copied().unwrap_or(0) >= options.combat.ammo_shots
+                        && !options.item_excluded(*id)
+                        && planner::can_use(*id, member)
+                });
+                if !keep_ammo && practical && !allowed.is_empty() {
+                    let trials: Vec<_> = ammo
+                        .filter(|id| crate::rules::ammunition(*id) != crate::rules::AmmoEffect::Unsupported)
+                        .map(|id| {
+                            let mut set = trial.clone();
+                            set[13] = Some(id);
+                            set
+                        })
+                        .collect();
+                    let best = crate::recommendation::choose(&trials, style, member, options, &owned);
+                    trial[13] = trials.get(best).and_then(|set| set[13]);
+                } else if !keep_ammo {
+                    trial[13] = ammo.max_by(|a, b| {
                         let evaluate = |id| {
                             let mut set = trial.clone();
                             set[13] = Some(id);
@@ -7535,6 +7553,7 @@ fn ranked_gear(s: &State) -> (Vec<GearChoice>, Vec<&'static str>) {
                             .partial_cmp(&evaluate(*b))
                             .unwrap_or(std::cmp::Ordering::Equal)
                     });
+                }
             }
             let calculation = if usable {
                 comparison_monster(s).map(|target| {
@@ -7558,6 +7577,10 @@ fn ranked_gear(s: &State) -> (Vec<GearChoice>, Vec<&'static str>) {
             let reason = calculation
                 .and_then(Result::err)
                 .or_else(|| reason.map(str::to_owned));
+            let slayer_seconds = (practical && usable)
+                .then(|| crate::recommendation::assess(member, &trial, style, options, &owned))
+                .flatten()
+                .map(|assessment| assessment.time);
             let known_bonuses = trial
                 .iter()
                 .flatten()
@@ -7596,6 +7619,8 @@ fn ranked_gear(s: &State) -> (Vec<GearChoice>, Vec<&'static str>) {
                 },
                 score: None,
                 reason,
+                slayer_ammo: practical.then_some(trial[13]).flatten(),
+                slayer_seconds,
             }
         })
         .collect();
@@ -7617,9 +7642,35 @@ fn ranked_gear(s: &State) -> (Vec<GearChoice>, Vec<&'static str>) {
             row.score = scores.next().flatten();
         }
     }
+    let fastest = items
+        .iter()
+        .filter_map(|row| row.slayer_seconds)
+        .fold(f64::INFINITY, f64::min);
+    if fastest.is_finite() {
+        for item in &mut items {
+            item.score = None;
+        }
+    }
+    let practical_rank = |row: &GearChoice| {
+        row.slayer_seconds
+            .map_or((true, u8::MAX, f64::INFINITY), |time| {
+                let close = time <= fastest * crate::recommendation::SLAYER_TIME_TOLERANCE;
+                let ammo = if close {
+                    crate::recommendation::ammo_preference(row.slayer_ammo)
+                } else {
+                    0
+                };
+                (!close, ammo, time)
+            })
+    };
     items.sort_by(|a, b| {
         b.usable
             .cmp(&a.usable)
+            .then_with(|| {
+                practical_rank(a)
+                    .partial_cmp(&practical_rank(b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .then_with(|| {
                 b.score
                     .partial_cmp(&a.score)
@@ -7641,13 +7692,19 @@ fn gear_choices(s: &State) -> (String, bool) {
     let owned = s.saved.snapshot.available(s.saved.options.shared);
     let query = s.gear_search.trim().to_lowercase();
     let (items, unavailable) = ranked_gear(s);
+    let show_slayer_time = items.iter().any(|row| row.slayer_seconds.is_some());
     let items: Vec<_> = items
         .into_iter()
         .filter(|row| row.matches_search(&query))
         .collect();
     let can_equip_top = items.iter().any(GearChoice::is_ranked);
+    let ranking_label = if show_slayer_time {
+        "expected attack time"
+    } else {
+        "combined score / 100"
+    };
     let mut html = format!(
-        "<p class=\"picker-note\">{} owned items · combined score / 100</p>",
+        "<p class=\"picker-note\">{} owned items · {ranking_label}</p>",
         items.len()
     );
     let zero_weights = s.ranking_draft
@@ -7657,17 +7714,21 @@ fn gear_choices(s: &State) -> (String, bool) {
         .values()
         .iter()
         .all(|v| *v == 0.0);
-    if zero_weights && !items.is_empty() {
-        html.push_str(
-            "<p class=\"ranking-notice\">Set at least one importance above 0 to rank gear.</p>",
-        );
-    } else if !unavailable.is_empty() {
-        html.push_str(&format!("<p class=\"ranking-notice\">{} unavailable for these items; omitted from the score.</p>", esc(&unavailable.join(", "))));
+    if show_slayer_time {
+        html.push_str("<details class=\"ranking-help\"><summary>How Slayer gear is ranked</summary><p>When expected attack times are within 10% of the fastest setup, the order favors regular ammo. Attack time includes the final attack cooldown. Movement and downtime are excluded.</p></details>");
+    } else {
+        if zero_weights && !items.is_empty() {
+            html.push_str(
+                "<p class=\"ranking-notice\">Set at least one importance above 0 to rank gear.</p>",
+            );
+        } else if !unavailable.is_empty() {
+            html.push_str(&format!("<p class=\"ranking-notice\">{} unavailable for these items; omitted from the score.</p>", esc(&unavailable.join(", "))));
+        }
+        html.push_str("<details class=\"ranking-help\"><summary>How scores work</summary><p>Each stat is scaled across all usable owned items in this slot. Search does not change scores. Figures describe the resulting setup. Missing enabled stats rank below complete results. Defence uses bonuses, not a full fight simulation.</p></details>");
     }
-    html.push_str("<details class=\"ranking-help\"><summary>How scores work</summary><p>Each stat is scaled across all usable owned items in this slot. Search does not change scores. Figures describe the resulting setup. Missing enabled stats rank below complete results. Defence uses bonuses, not a full fight simulation.</p></details>");
     if items.is_empty() {
         html.push_str("<p>No owned items match this search.</p>");
-    } else if !can_equip_top && !zero_weights {
+    } else if !can_equip_top && (show_slayer_time || !zero_weights) {
         html.push_str(
             "<p class=\"picker-note\">No ranked results. You can still choose an item below.</p>",
         );
@@ -7689,11 +7750,31 @@ fn gear_choices(s: &State) -> (String, bool) {
         } else {
             state
         };
-        let score = row
-            .score
-            .map(|n| format!("{n:.1}"))
-            .unwrap_or_else(|| "—".into());
-        html.push_str(&format!(r#"<button class="gear-pick {}" data-action="pick-gear:{style}:{slot}:{}">{}<span><strong>{}</strong><small>{} DPS · {} defence · {} prayer · {} kg</small><small>{}</small></span><b class="ranking-score" aria-label="Combined score {score} out of 100">{score}<small>/ 100</small></b></button>"#,
+        let state = if slot == 3 && let Some(id) = row.slayer_ammo {
+            format!("{state} · with {}", planner::item_name(id))
+        } else {
+            state
+        };
+        let (score, unit, label) = if show_slayer_time {
+            row.slayer_seconds.map_or_else(
+                || ("—".into(), "", "Attack time unavailable".into()),
+                |time| {
+                    (
+                        format!("{time:.1}"),
+                        "seconds",
+                        format!("Expected attack time {time:.1} seconds"),
+                    )
+                },
+            )
+        } else {
+            let score = row
+                .score
+                .map(|n| format!("{n:.1}"))
+                .unwrap_or_else(|| "—".into());
+            let label = format!("Combined score {score} out of 100");
+            (score, "/ 100", label)
+        };
+        html.push_str(&format!(r#"<button class="gear-pick {}" data-action="pick-gear:{style}:{slot}:{}">{}<span><strong>{}</strong><small>{} DPS · {} defence · {} prayer · {} kg</small><small>{}</small></span><b class="ranking-score" aria-label="{label}">{score}<small>{unit}</small></b></button>"#,
             if set[slot] == Some(g.id) { "selected" } else { "" }, g.id, image(g.id), esc(&planner::item_name(g.id)),
             metric(row.metrics.dps, 3), metric(row.metrics.defence, 0), metric(row.metrics.prayer, 0), metric(row.metrics.weight, 3), esc(&state)));
     }

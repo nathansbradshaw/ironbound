@@ -99,6 +99,26 @@ pub fn targets_any(options: &Options, ids: &[i32]) -> bool {
             .any(|t| ids.contains(&encounters::source_npc_id(t.id)))
 }
 
+/// One ammunition setup serves every target using Ranged. Keep boss ammo
+/// eligible at full priority when that style is also needed for a boss.
+pub(crate) fn routine_ranged(options: &Options) -> bool {
+    if options.boss != planner::Boss::Custom {
+        return false;
+    }
+    let mut targets = options
+        .targets
+        .iter()
+        .filter(|target| target.style == "Ranged");
+    let ordinary = |target: &planner::Target| {
+        let id = encounters::source_npc_id(target.id);
+        SHAMANS.contains(&id)
+            || BASILISK_KNIGHTS.contains(&id)
+            || DUST_DEVILS.contains(&id)
+            || GARGOYLES.contains(&id)
+    };
+    targets.next().is_some_and(ordinary) && targets.all(ordinary)
+}
+
 fn is_slayer_helmet(id: i32) -> bool {
     planner::gear(id)
         .is_some_and(|g| g.slot == "head" && g.name.to_ascii_lowercase().contains("slayer helmet"))

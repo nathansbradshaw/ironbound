@@ -670,6 +670,7 @@ fn assess_gear_catalog(snapshot: &Snapshot, preferences: &Options) -> Vec<Assess
             entry_sets.retain(|(style, _)| p.styles.contains(&rules::base_style(style)));
             for (style, set) in &mut entry_sets {
                 trial.targets = vec![planner::Target { id, style: (*style).into() }];
+                trial.recommended = Some(crate::slayer::routine_ranged(&trial));
                 *set = planner::equipment_for_style(snapshot, &trial, style);
             }
             let missing = entry_sets.first().map(|(_, set)| {

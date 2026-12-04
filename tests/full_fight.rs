@@ -112,6 +112,18 @@ fn vorkath_six_attack_blocks_alternate_specials_and_never_damage_during_freeze()
 }
 
 #[test]
+fn vorkath_spends_dust_and_chaos_runes_when_packed() {
+    let mut m = model(Encounter::Vorkath, 1);
+    m.hp[0] = 75;
+    m.available = BTreeMap::from([(4696, 2), (562, 1)]);
+    let report = simulation::simulate(&m).unwrap();
+    for run in report.runs {
+        assert!(run.packed);
+        assert_eq!(run.usage.resources, m.available);
+    }
+}
+
+#[test]
 fn eclipse_burn_death_stops_projectiles_and_new_fights_have_no_old_stacks() {
     let mut m = model(Encounter::Vorkath, 1);
     m.hp[0] = 4;
@@ -485,11 +497,9 @@ fn real_eclipse_set_builds_and_replays_normal_and_acid_with_joint_burn_outcomes(
     for skill in account::SKILLS {
         snapshot.members[0].level_overrides.insert(skill.into(), 99);
     }
-    snapshot.members[0]
-        .bank
-        .as_mut()
-        .unwrap()
-        .extend([29010, 1, 29004, 1, 29007, 1, 29000, 1, 28991, 10000]);
+    snapshot.members[0].bank.as_mut().unwrap().extend([
+        29010, 1, 29004, 1, 29007, 1, 29000, 1, 28991, 10000, 557, 100,
+    ]);
     let mut o = Options {
         boss: Boss::Custom,
         targets: vec![planner::Target {
@@ -521,6 +531,11 @@ fn real_eclipse_set_builds_and_replays_normal_and_acid_with_joint_burn_outcomes(
 #[test]
 fn all_three_build_only_from_real_carried_phase_sets() {
     let mut snapshot = account::demo();
+    snapshot.members[0]
+        .bank
+        .as_mut()
+        .unwrap()
+        .extend([557, 100]);
     for skill in account::SKILLS {
         snapshot.members[0].level_overrides.insert(skill.into(), 99);
     }

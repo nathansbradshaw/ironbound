@@ -786,7 +786,9 @@ pub fn recommend_encounter(
     options: &Options,
     targets: &[Target],
 ) -> Vec<Target> {
-    if targets.len() != 1 || !crate::recommendation::enabled(options) {
+    if targets.len() != 1
+        || (targets[0].id != crate::vorkath::POST_QUEST && !crate::recommendation::enabled(options))
+    {
         return targets.to_vec();
     }
     let mut base = options.clone();
@@ -2229,7 +2231,7 @@ fn plan_uncached(snapshot: &Snapshot, options: &Options, huey_tail_seed: Option<
     if options.boss == Boss::Barrows {
         reserve(952, 1, "Dig into the crypts", true);
     }
-    for (id, quantity) in spell_runes {
+    for (&id, &quantity) in &spell_runes {
         reserve(id, quantity, "Spell casts · editable trip assumption", true);
     }
     if let Some(id) = [
@@ -2247,6 +2249,7 @@ fn plan_uncached(snapshot: &Snapshot, options: &Options, huey_tail_seed: Option<
         reserve(12625, 1, "Stamina", false);
     }
     drop(reserve);
+    crate::vorkath::pack(&mut out, options, m, &owned, &mut allocated);
     crate::slayer::pack_supplies(&mut out, options, &owned, &mut allocated);
     let styles: Vec<_> = std::iter::once(primary)
         .chain(sets.iter().map(|(style, _)| *style))
@@ -2377,6 +2380,7 @@ fn plan_uncached(snapshot: &Snapshot, options: &Options, huey_tail_seed: Option<
         out.inventory.pop();
     }
     crate::slayer::check_plan(&mut out, options, m);
+    crate::vorkath::check(&mut out, options, m, &spell_runes);
     if let Some(profile) = profile {
         for role in profile.supply_roles.iter().filter(|r| r.required) {
             let packed = out

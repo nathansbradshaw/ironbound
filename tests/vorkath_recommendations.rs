@@ -170,3 +170,81 @@ fn comparing_styles_preserves_the_boss_identity_and_guide_link() {
     selected[0].id = 11778;
     assert!(!entry.matches(&selected));
 }
+
+#[test]
+fn custom_gear_weights_still_compare_owned_vorkath_styles() {
+    let mut o = options();
+    o.recommended = Some(false);
+    let selected = planner::recommend_encounter(&bank(), &o, &o.targets);
+    assert_eq!(selected[0].style, "Ranged");
+    assert!(!ironbound::recommendation::enabled(&o));
+}
+
+#[test]
+fn vorkath_packs_crumble_runes_and_rechecks_manual_removal() {
+    let mut s = bank();
+    s.members[0].bank.as_mut().unwrap().extend([4696, 100]);
+    for id in [8058, 8059] {
+        for style in ["Stab", "Ranged"] {
+            let mut o = options();
+            o.targets[0] = Target {
+                id,
+                style: style.into(),
+            };
+            let plan = planner::plan(&s, &o);
+            let dust = plan
+                .inventory
+                .iter()
+                .position(|item| item.id == 4696)
+                .unwrap();
+            assert_eq!(plan.inventory[dust].quantity, 20);
+            assert!(
+                plan.inventory
+                    .iter()
+                    .any(|i| i.id == 562 && i.quantity == 10)
+            );
+            assert!(
+                plan.checks
+                    .iter()
+                    .any(|c| c.name.contains("Crumble Undead") && c.state == Some(true))
+            );
+            let exportable = plan.exportable();
+            o.inventory_overrides.insert(dust, 0);
+            let plan = planner::plan(&s, &o);
+            assert!(
+                plan.checks.iter().any(
+                    |check| check.name.contains("Crumble Undead") && check.state == Some(false)
+                )
+            );
+            assert_eq!(plan.exportable(), exportable);
+        }
+    }
+}
+
+#[test]
+fn vorkath_packs_separate_elemental_runes_and_reports_missing_stock() {
+    let mut s = bank();
+    let o = options();
+    let missing = planner::plan(&s, &o);
+    assert!(
+        missing
+            .warnings
+            .iter()
+            .any(|issue| issue.contains("Crumble Undead"))
+    );
+    s.members[0].bank.as_mut().unwrap().extend([557, 100]);
+    let plan = planner::plan(&s, &o);
+    for (id, quantity) in [(556, 20), (557, 20), (562, 10)] {
+        assert!(
+            plan.inventory
+                .iter()
+                .any(|i| i.id == id && i.quantity == quantity)
+        );
+    }
+    assert!(
+        !plan
+            .warnings
+            .iter()
+            .any(|issue| issue.contains("Crumble Undead"))
+    );
+}

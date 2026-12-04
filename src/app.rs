@@ -6488,17 +6488,21 @@ fn switch_controls(s: &State, p: &Plan) -> String {
                     esc(url)
                 ));
             }
-            if s.saved.options.boss == Boss::Custom && s.saved.options.targets.len() == 1 {
-                html.push_str(&button(
-                    "compare-owned-styles",
-                    "Compare owned styles",
-                    "phase",
-                ));
-            }
             html.push_str("<p>Supported attack windows only. Movement, specials and full fight survival remain partial.</p>");
         } else {
             html.push_str("<p>Uses supported combat calculations and reviewed encounter roles where available.</p>");
         }
+    }
+    if s.saved.options.boss == Boss::Custom
+        && let [target] = s.saved.options.targets.as_slice()
+        && (target.id == crate::vorkath::POST_QUEST
+            || recommended && crate::guidance::profile(&s.saved.options).is_some())
+    {
+        html.push_str(&button(
+            "compare-owned-styles",
+            "Compare owned styles",
+            "phase",
+        ));
     }
     html.push_str("</details></div></details>");
     html.push_str(&usage_html);

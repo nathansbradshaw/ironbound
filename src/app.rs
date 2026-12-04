@@ -2704,6 +2704,11 @@ fn act(action: &str) {
                 "Gear rebuilt using your priorities. Manual equipment choices stay pinned.",
                 false,
             );
+        } else if action == "reset-gear-weights" {
+            s.saved.options.ranking = Default::default();
+            s.saved.options.recommended = Some(true);
+            s.ranking_draft = None;
+            s.notice("Recommended gear weights restored.", false);
         } else if action == "rank-reset" {
             if let Some(preferences) = s.ranking_draft.take() {
                 s.saved.options.ranking = preferences;
@@ -3352,6 +3357,15 @@ fn encounter_detail(s: &State, p: &Plan) -> String {
         html.push_str(&format!("<label class=\"raid-control\">Raid level <input id=\"raid-level\" type=\"number\" min=\"0\" max=\"150\" value=\"{}\" title=\"Solo, path level 0. Supports levels 0–150; invocation mechanics remain partial.\"></label>",s.saved.options.raid_level));
     }
     html.push_str("</div>");
+    if s.shared_setup.is_none()
+        && !crate::sailing::active(&s.saved.options)
+        && !crate::recommendation::enabled(&s.saved.options)
+    {
+        html.push_str(&format!(
+            "<div class=\"gear-weight-status\"><strong>Custom gear weights active</strong>{}</div>",
+            button("reset-gear-weights", "Reset to Recommended", "text-button")
+        ));
+    }
     if crate::royal_titans::active(&s.saved.options) {
         let strategy = s.saved.options.royal_titans;
         html.push_str("<div class=\"encounter-strategy\">");
@@ -6488,17 +6502,21 @@ fn switch_controls(s: &State, p: &Plan) -> String {
                     esc(url)
                 ));
             }
-            if s.saved.options.boss == Boss::Custom && s.saved.options.targets.len() == 1 {
-                html.push_str(&button(
-                    "compare-owned-styles",
-                    "Compare owned styles",
-                    "phase",
-                ));
-            }
             html.push_str("<p>Supported attack windows only. Movement, specials and full fight survival remain partial.</p>");
         } else {
             html.push_str("<p>Uses supported combat calculations and reviewed encounter roles where available.</p>");
         }
+    }
+    if s.saved.options.boss == Boss::Custom
+        && let [target] = s.saved.options.targets.as_slice()
+        && (target.id == crate::vorkath::POST_QUEST
+            || recommended && crate::guidance::profile(&s.saved.options).is_some())
+    {
+        html.push_str(&button(
+            "compare-owned-styles",
+            "Compare owned styles",
+            "phase",
+        ));
     }
     html.push_str("</details></div></details>");
     html.push_str(&usage_html);
@@ -7301,6 +7319,12 @@ fn ranking_controls(s: &State, prefix: &str) -> String {
         },
         button("rank-apply", "Apply", "phase")
     ));
+    if prefix == "rank" && !crate::recommendation::enabled(&s.saved.options) {
+        html.push_str(&format!(
+            "<p>Custom gear weights active. {}</p>",
+            button("reset-gear-weights", "Reset to Recommended", "phase")
+        ));
+    }
     if !s.saved.options.gear_overrides.is_empty() {
         html.push_str(&format!(
             "<p>Manual gear choices stay fixed. {}</p>",

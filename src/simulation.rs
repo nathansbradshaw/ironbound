@@ -1073,10 +1073,13 @@ impl<'a> Runner<'a> {
             } else {
                 self.usage.freeze += 1;
                 self.usage.crumble += 1;
-                // Crumble Undead: two air, two earth, one chaos per spawn.
-                self.spend(556, 2);
-                self.spend(557, 2);
-                self.spend(562, 1);
+                let recipe = crate::vorkath::cast_runes(|id| {
+                    self.m.available.get(&id).copied().unwrap_or(0)
+                        .saturating_sub(self.usage.resources.get(&id).copied().unwrap_or(0))
+                });
+                for &(id, quantity) in recipe {
+                    self.spend(id, quantity);
+                }
                 self.ready = self.ready.max(self.usage.ticks + 5);
                 if !self.wait(self.m.settings.freeze_ticks, "Freeze / spawn", 0, false) {
                     return false;

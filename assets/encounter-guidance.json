@@ -140,7 +140,7 @@
   "rationale": [
     "Compare complete owned melee and ranged loadouts; the lowest defence bonus alone cannot choose the attack style.",
     "Imbued Salve, dragonbane weapons and a complete Void set can stack. Void pieces are tested together, never as an incomplete set.",
-    "Antifire, venom protection, Crumble Undead and the ruby-to-diamond bolt change still need a trip plan; basic attacks do not simulate the whole fight."
+    "Check dragonfire and venom protection, use the Standard spellbook for the packed Crumble Undead runes, and plan the ruby-to-diamond bolt change."
   ],
   "roles": [
     {

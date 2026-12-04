@@ -51,6 +51,7 @@ struct State {
     busy: bool,
     export_text: Option<String>,
     shared_setup: Option<share::Setup>,
+    bank_query: String,
     edit_inventory: Option<usize>,
     inventory_query: String,
     inventory_filter: String,
@@ -180,6 +181,7 @@ impl State {
             setups_open: false,
             demo_return: None,
             shared_setup,
+            bank_query: String::new(),
             edit_inventory: None,
             inventory_query: String::new(),
             inventory_filter: "All".into(),
@@ -1106,6 +1108,17 @@ pub fn start() -> Result<(), JsValue> {
                     s.encounter_query = el.value();
                     refresh_encounter_browser(&s);
                 });
+            } else if el.id() == "bank-search" {
+                STATE.with(|state| {
+                    let mut s = state.borrow_mut();
+                    s.bank_query = el.value();
+                    if let Some(editor) = document().get_element_by_id("bank-item-editor") {
+                        editor.set_inner_html("");
+                    }
+                    if let Some(results) = document().get_element_by_id("bank-results") {
+                        results.set_inner_html(&bank_results(&s));
+                    }
+                });
             } else if el.id().starts_with("rank-") || el.id().starts_with("plan-rank-") {
                 update_gear_ranking(&el.id(), &el.value());
             } else if el.id() == "inventory-search" {
@@ -1136,6 +1149,22 @@ pub fn start() -> Result<(), JsValue> {
     });
     document().add_event_listener_with_callback("input", search.as_ref().unchecked_ref())?;
     search.forget();
+    let submit = Closure::<dyn FnMut(web_sys::Event)>::new(|e: web_sys::Event| {
+        let Some(form) = e.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
+            return;
+        };
+        if form.id() == "bank-quantity-form" {
+            e.prevent_default();
+            if let Some(id) = form
+                .get_attribute("data-item")
+                .and_then(|id| id.parse().ok())
+            {
+                save_bank_quantity(id);
+            }
+        }
+    });
+    document().add_event_listener_with_callback("submit", submit.as_ref().unchecked_ref())?;
+    submit.forget();
     let disclosure = Closure::<dyn FnMut(web_sys::Event)>::new(|e: web_sys::Event| {
         if let Some(el) = e.target().and_then(|t| t.dyn_into::<Element>().ok()) {
             if el.id() == "death-risk-details" {
@@ -1902,6 +1931,20 @@ fn focus_inventory(slot: usize) {
     }
 }
 fn act(action: &str) {
+    if let Some(id) = action
+        .strip_prefix("bank-item:")
+        .and_then(|id| id.parse().ok())
+    {
+        select_bank_item(id);
+        return;
+    }
+    if action == "bank-item-cancel" {
+        if let Some(editor) = document().get_element_by_id("bank-item-editor") {
+            editor.set_inner_html("");
+        }
+        focus_bank_field("bank-search");
+        return;
+    }
     if act_account_transfer(action) {
         return;
     }
@@ -3883,10 +3926,229 @@ fn next_goal(s: &State) -> String {
         g.link
     )
 }
+fn bank_member(s: &State) -> Option<&account::Member> {
+    (s.saved.snapshot.source != "Demo")
+        .then(|| s.saved.snapshot.selected())
+        .flatten()
+}
+
+fn bank_item_name(member: Option<&account::Member>, id: i32) -> String {
+    let gear = planner::gear(id);
+    if let Some(gear) = gear.filter(|g| !g.version.is_empty()) {
+        return format!("{} ({})", gear.name, gear.version);
+    }
+    member
+        .and_then(|m| m.item_names.get(&id))
+        .filter(|name| !name.is_empty())
+        .cloned()
+        .or_else(|| crate::inventory::public_name(id))
+        .or_else(|| gear.map(|g| g.name.clone()))
+        .unwrap_or_else(|| format!("Item {id}"))
+}
+
+fn bank_results(s: &State) -> String {
+    const LIMIT: usize = 12;
+    let member = bank_member(s);
+    let quantities = member
+        .map(account::Member::bank_quantities)
+        .unwrap_or_default();
+    let names = crate::inventory::public_names();
+    let query = s.bank_query.trim().to_lowercase();
+    let exact_id = query.parse::<i32>().ok();
+    let ids: Vec<i32> = if query.is_empty() {
+        quantities.keys().copied().collect()
+    } else if let Some(id) = exact_id {
+        [id].into_iter()
+            .filter(|id| {
+                quantities.contains_key(id)
+                    || names.contains_key(id)
+                    || planner::gear(*id).is_some()
+            })
+            .collect()
+    } else if query.chars().count() < 2 {
+        return "<p>Enter at least two letters or an item ID.</p>".into();
+    } else {
+        names
+            .keys()
+            .copied()
+            .chain(
+                quantities
+                    .keys()
+                    .copied()
+                    .filter(|id| !names.contains_key(id)),
+            )
+            .collect()
+    };
+    let mut matches: Vec<_> = ids
+        .into_iter()
+        .filter_map(|id| {
+            let name = bank_item_name(member, id);
+            let normalized = name.to_lowercase();
+            let rank_name = |name: &str| {
+                if name == query {
+                    0
+                } else if name.starts_with(&query) {
+                    1
+                } else if name.contains(&query) {
+                    2
+                } else {
+                    3
+                }
+            };
+            let rank = if query.is_empty() || exact_id.is_some() {
+                0
+            } else {
+                let display_rank = rank_name(&normalized);
+                names
+                    .get(&id)
+                    .filter(|public| **public != name)
+                    .map_or(display_rank, |public| {
+                        display_rank.min(rank_name(&public.to_lowercase()))
+                    })
+            };
+            if rank == 3 {
+                return None;
+            }
+            let quantity = quantities.get(&id).copied().unwrap_or(0);
+            Some(((rank, quantity == 0, normalized, id), name, quantity))
+        })
+        .collect();
+    if matches.is_empty() {
+        return if query.is_empty() {
+            "<p>Your bank is empty. Search for an item to add.</p>"
+        } else {
+            "<p>No items match your search.</p>"
+        }
+        .into();
+    }
+    matches.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    let mut html = String::from(r#"<ul class="bank-results-list" aria-label="Bank item results">"#);
+    for ((_, _, _, id), name, quantity) in matches.iter().take(LIMIT) {
+        html.push_str(&format!(
+            r#"<li><button type="button" data-action="bank-item:{id}">{}<span>{}<small>ID {id}</small></span><span>{}</span></button></li>"#,
+            image(*id),
+            esc(name),
+            if *quantity == 0 {
+                "Add".into()
+            } else {
+                format!("Edit ({quantity})")
+            },
+        ));
+    }
+    html.push_str("</ul>");
+    if matches.len() > LIMIT {
+        html.push_str("<p>Refine your search to see more items.</p>");
+    }
+    html
+}
+
+fn focus_bank_field(id: &str) {
+    if let Some(field) = document()
+        .get_element_by_id(id)
+        .and_then(|el| el.dyn_into::<HtmlInputElement>().ok())
+    {
+        let _ = field.focus();
+        if id == "bank-quantity" {
+            field.select();
+        }
+    }
+}
+
+fn select_bank_item(id: i32) {
+    let Some(editor) = document().get_element_by_id("bank-item-editor") else {
+        return;
+    };
+    let html = STATE.with(|state| {
+        let s = state.borrow();
+        let member = bank_member(&s);
+        let quantity = member
+            .and_then(|m| m.bank_quantities().get(&id).copied())
+            .unwrap_or(0);
+        let minimum = u32::from(quantity == 0);
+        let value = quantity.clamp(1, i32::MAX as u32);
+        let label = if quantity == 0 { "Add to bank" } else { "Save quantity" };
+        format!(
+            r#"<form id="bank-quantity-form" data-item="{id}"><p>{} <strong>{}</strong> <small>ID {id}</small></p><label>Bank quantity<input id="bank-quantity" type="number" min="{minimum}" max="{}" step="1" value="{value}" required></label><div class="bank-edit-actions"><button type="submit" class="button gold">{label}</button><button type="button" class="button ghost" data-action="bank-item-cancel">Cancel</button></div><p id="bank-quantity-error" role="alert"></p></form>"#,
+            image(id),
+            esc(&bank_item_name(member, id)),
+            i32::MAX,
+        )
+    });
+    editor.set_inner_html(&html);
+    focus_bank_field("bank-quantity");
+}
+
+fn save_bank_quantity(id: i32) {
+    let result = STATE.with(|state| {
+        let mut s = state.borrow_mut();
+        if s.tab != "account" || s.demo_return.is_some() || s.unreadable_save.is_some() {
+            return Err("Open your saved account to edit its bank.".into());
+        }
+        let quantity = input("bank-quantity")
+            .parse::<u32>()
+            .map_err(|_| "Enter a whole quantity from 0 to 2,147,483,647.")?;
+        let name = bank_item_name(bank_member(&s), id);
+        let edited_at = js_sys::Date::new_0()
+            .to_iso_string()
+            .as_string()
+            .unwrap_or_default();
+        let (unavailable_pins, restored_pool) =
+            s.saved
+                .set_bank_quantity(id, quantity, &input("player-name"), edited_at)?;
+        s.shared_setup = None;
+        s.export_text = None;
+        s.transfer_link = None;
+        s.phase = None;
+        s.persist();
+        let mut message = if quantity == 0 {
+            format!("Removed {name} from your bank.")
+        } else {
+            format!("Bank quantity for {name} set to {quantity}.")
+        };
+        if unavailable_pins > 0 {
+            message.push_str(&format!(
+                " Saved gear choices missing from this bank: {unavailable_pins}."
+            ));
+        }
+        if restored_pool {
+            message.push_str(" Full gear pool restored because the reduced pool is missing items.");
+        }
+        s.notice(message, false);
+        Ok::<(), String>(())
+    });
+    match result {
+        Ok(()) => {
+            render();
+            focus_bank_field("bank-search");
+        }
+        Err(reason) => {
+            if let Some(error) = document().get_element_by_id("bank-quantity-error") {
+                error.set_text_content(Some(&reason));
+            }
+        }
+    }
+}
+
+fn bank_editor(s: &State) -> String {
+    let heading = r#"<section class="panel account-form bank-editor"><h2>Edit bank items</h2>"#;
+    if s.demo_return.is_some() {
+        return format!("{heading}<p>Return to your account to edit its bank.</p></section>");
+    }
+    if s.unreadable_save.is_some() {
+        return format!("{heading}<p>Import a bank or backup to resume editing.</p></section>");
+    }
+    format!(
+        r#"{heading}<p>Add an item or set its bank quantity. Use 0 to remove it. Importing a new bank table replaces these quantities.</p><label>Search items by name or ID<input id="bank-search" type="search" value="{}" autocomplete="off" maxlength="120"></label><div id="bank-item-editor"></div><div id="bank-results">{}</div></section>"#,
+        esc(&s.bank_query),
+        bank_results(s),
+    )
+}
+
 fn account_page(s: &State) -> String {
     let m = s.saved.snapshot.selected();
     let mut html = format!(
-        r#"<div class="page-heading"><div><h1>Your bank</h1><p>Manage your imported items, levels and cross-device transfers.</p></div></div><div class="account-grid"><section class="panel account-form"><h2>1. Import bank</h2><p>Export from RuneLite Bank Memory. Paste the table or choose a file.</p><label>Bank table or private backup<textarea id="import-data" rows="6" placeholder="Item id    Item name    Item quantity"></textarea></label>{}<label>Choose bank file<input id="import-file" type="file" accept=".txt,.tsv,.json,text/plain,application/json"></label><p>Backups include your bank. Keep them private.</p></section><section class="panel account-form"><h2>2. Levels</h2><label>RuneScape name (optional)<input id="player-name" maxlength="12" value="{}" autocomplete="off"></label><button class="button ghost" data-action="load-levels" {}>Look up public levels</button><p>Uses Wise Old Man’s public levels. Or enter them below.</p><small>Skill snapshot: {}</small><div class="skills-grid">"#,
+        r#"<div class="page-heading"><div><h1>Your bank</h1></div></div>{}<div class="account-grid"><section class="panel account-form"><h2>Import bank</h2><p>Export from RuneLite Bank Memory. Paste the table or choose a file.</p><label>Bank table or private backup<textarea id="import-data" rows="6" placeholder="Item id    Item name    Item quantity"></textarea></label>{}<label>Choose bank file<input id="import-file" type="file" accept=".txt,.tsv,.json,text/plain,application/json"></label><p>Backups include your bank. Keep them private.</p></section><section class="panel account-form"><h2>Levels</h2><label>RuneScape name (optional)<input id="player-name" maxlength="12" value="{}" autocomplete="off"></label><button class="button ghost" data-action="load-levels" {}>Look up public levels</button><p>Uses Wise Old Man’s public levels. Or enter them below.</p><small>Skill snapshot: {}</small><div class="skills-grid">"#,
+        bank_editor(s),
         button("import", "Import bank", "button gold full"),
         esc(if s.saved.snapshot.source == "Demo" {
             ""

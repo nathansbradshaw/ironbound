@@ -30,6 +30,8 @@ pub const SKILLS: [&str; 24] = [
     "Sailing",
 ];
 
+const MAX_CONTAINER_PAIRS: usize = 5_000;
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Member {
     #[serde(default)]
@@ -144,6 +146,11 @@ impl Snapshot {
             .iter()
             .find(|m| m.name == self.selected && m.name != "@SHARED")
     }
+    pub fn selected_mut(&mut self) -> Option<&mut Member> {
+        self.members
+            .iter_mut()
+            .find(|m| m.name == self.selected && m.name != "@SHARED")
+    }
     pub fn parse(raw: &str, fetched_at: String) -> Result<Self, String> {
         if raw.len() > 2_000_000 {
             return Err("This import is too large (maximum 2 MB).".into());
@@ -214,7 +221,7 @@ impl Snapshot {
             .into_iter()
             .flatten()
             {
-                if pairs.len() % 2 != 0 || pairs.len() > 10_000 {
+                if pairs.len() % 2 != 0 || pairs.len() > MAX_CONTAINER_PAIRS * 2 {
                     return Err(format!(
                         "{}: item containers must contain complete ID/quantity pairs.",
                         m.name
@@ -302,6 +309,39 @@ pub fn level_for_xp(xp: u64) -> u32 {
     (1..=99).rev().find(|l| xp >= xp_for_level(*l)).unwrap_or(1)
 }
 impl Member {
+    pub fn bank_quantities(&self) -> BTreeMap<i32, u32> {
+        let mut stock = BTreeMap::new();
+        if let Some(bank) = &self.bank {
+            add_pairs(&mut stock, bank);
+        }
+        stock
+    }
+
+    pub fn set_bank_quantity(&mut self, id: i32, quantity: u32) -> Result<(), String> {
+        if !(1..=1_000_000).contains(&id) {
+            return Err("Invalid bank item ID.".into());
+        }
+        if quantity > i32::MAX as u32 {
+            return Err("Enter a whole quantity from 0 to 2,147,483,647.".into());
+        }
+        let id = i64::from(id);
+        let untouched = self
+            .bank
+            .as_deref()
+            .unwrap_or_default()
+            .chunks_exact(2)
+            .filter(|pair| pair[0] != id);
+        if quantity > 0 && untouched.clone().count() >= MAX_CONTAINER_PAIRS {
+            return Err("The bank already has the maximum number of entries.".into());
+        }
+        let mut bank: Vec<i64> = untouched.flatten().copied().collect();
+        if quantity > 0 {
+            bank.extend([id, i64::from(quantity)]);
+        }
+        self.bank = Some(bank);
+        Ok(())
+    }
+
     pub fn apply_hiscores(&mut self, raw: &str) -> Result<(), String> {
         if raw.len() > 1_000_000 {
             return Err("Skill response is too large.".into());

@@ -73,6 +73,70 @@ fn bank_refresh_keeps_manual_gear_and_rechecks_the_reduced_pool() {
 }
 
 #[test]
+fn manual_bank_starts_empty_and_survives_a_backup_round_trip() {
+    let mut state = saved(Options::default());
+    state
+        .set_bank_quantity(4151, 1, "", "Created locally".into())
+        .unwrap();
+    let bank = &state.snapshot;
+    assert_ne!(bank.source, "Demo");
+    assert_eq!(bank.available(false), BTreeMap::from([(4151, 1)]));
+    assert_eq!(bank.selected().unwrap().level("Attack"), None);
+
+    let restored = Saved::parse(&serde_json::to_string(&state).unwrap()).unwrap();
+    assert_eq!(restored.snapshot.available(false), bank.available(false));
+}
+
+#[test]
+fn bank_quantity_replaces_only_the_selected_members_bank_stack() {
+    let mut state = saved(Options::default());
+    state.snapshot.source = "Account import".into();
+    let member = state.snapshot.selected_mut().unwrap();
+    member.bank = Some(vec![385, 2, 556, 40, 385, 3, 2497, 1]);
+    member.inventory = Some(vec![385, 7]);
+    state.snapshot.members.push(account::Member {
+        name: "@SHARED".into(),
+        bank: Some(vec![385, 11]),
+        ..Default::default()
+    });
+    state.options.pin_gear("Magic:7".into(), 2497, true);
+    state.options.switch_pool = Some([2497].into_iter().collect());
+
+    state
+        .set_bank_quantity(385, 20, "", "Edited".into())
+        .unwrap();
+    let member = state.snapshot.selected().unwrap();
+    assert_eq!(
+        member.bank.as_deref(),
+        Some(&[556, 40, 2497, 1, 385, 20][..])
+    );
+    assert_eq!(state.snapshot.available(false)[&385], 27);
+    assert_eq!(state.snapshot.available(true)[&385], 38);
+
+    let original = serde_json::to_string(&state).unwrap();
+    assert!(
+        state
+            .set_bank_quantity(385, u32::MAX, "", "Edited".into())
+            .is_err()
+    );
+    assert_eq!(serde_json::to_string(&state).unwrap(), original);
+
+    state
+        .set_bank_quantity(385, 0, "", "Edited".into())
+        .unwrap();
+    assert_eq!(state.snapshot.available(false)[&385], 7);
+    assert_eq!(state.snapshot.available(true)[&385], 18);
+    assert_eq!(
+        state
+            .set_bank_quantity(2497, 0, "", "Edited".into())
+            .unwrap(),
+        (1, true),
+    );
+    assert_eq!(state.options.manual_gear.get("Magic:7"), Some(&2497));
+    assert!(state.options.switch_pool.is_none());
+}
+
+#[test]
 fn old_account_backup_migrates_without_losing_bank_or_current_options() {
     let mut original = saved(Options::default());
     original.budget_caps = [3, 7];

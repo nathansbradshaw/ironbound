@@ -34,16 +34,15 @@ impl Category {
         }
     }
 }
-pub fn public_name(id: i32) -> Option<String> {
+pub(crate) fn public_names() -> &'static std::collections::BTreeMap<i32, String> {
     static NAMES: std::sync::OnceLock<std::collections::BTreeMap<i32, String>> =
         std::sync::OnceLock::new();
-    NAMES
-        .get_or_init(|| {
-            serde_json::from_str(include_str!("../assets/item-names.json"))
-                .expect("public item names")
-        })
-        .get(&id)
-        .cloned()
+    NAMES.get_or_init(|| {
+        serde_json::from_str(include_str!("../assets/item-names.json")).expect("public item names")
+    })
+}
+pub fn public_name(id: i32) -> Option<String> {
+    public_names().get(&id).cloned()
 }
 pub fn category(id: i32, name: &str) -> Category {
     let n = name.to_lowercase();

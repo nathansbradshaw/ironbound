@@ -20,6 +20,9 @@
 .planner-summary h1{padding-right:165px}
 .detail-facts{justify-content:flex-start;align-items:center;gap:7px 14px;margin-top:7px}
 .detail-facts a{margin-left:0}
+.gear-weight-status{display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;margin-top:10px;font:18px/1.2 Scape,monospace;color:#eee2c5}
+.gear-weight-status strong{color:#ffcf00}
+.gear-weight-status .text-button{min-height:36px}
 .detail-facts .raid-control{display:flex;align-items:center;gap:6px;flex-wrap:nowrap;margin:0;padding:0;border:0}
 .raid-control input{min-height:28px;width:50px}
 .encounter-strategy{margin-top:12px;font:17px/1.25 Scape,monospace;color:#ddd1b8}

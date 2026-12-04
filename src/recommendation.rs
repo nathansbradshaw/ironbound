@@ -5,6 +5,20 @@ use crate::{
     planner::{self, Boss, Options},
 };
 use std::collections::BTreeMap;
+
+// Use stocked, ordinary ammo when the expected kill time is close. Ruby
+// procs fall with target HP and spend the player's HP as well.
+pub(crate) const SLAYER_TIME_TOLERANCE: f64 = 1.10;
+
+pub(crate) fn ammo_preference(ammo: Option<i32>) -> u8 {
+    use crate::rules::AmmoEffect;
+    match ammo.map(crate::rules::ammunition) {
+        None | Some(AmmoEffect::None | AmmoEffect::Seeking) => 0,
+        Some(AmmoEffect::Ruby) => 2,
+        _ => 1,
+    }
+}
+
 pub fn enabled(o: &Options) -> bool {
     o.recommended
         .unwrap_or(o.ranking.weights == crate::ranking::Weights::default())
@@ -48,6 +62,7 @@ pub fn assess(
     let mut coverage = 0;
     let mut complete = true;
     let titan_adds = style == "Magic" && crate::royal_titans::active(o);
+    let routine_ranged = style == "Ranged" && crate::slayer::routine_ranged(o);
     for (id, _) in targets(o).into_iter().filter(|(_, s)| *s == style) {
         let Some(target) = planner::monster(id) else {
             complete = false;
@@ -55,7 +70,8 @@ pub fn assess(
         };
         let titan_add = titan_adds && crate::royal_titans::element(id).is_some();
         let spell = if titan_add {
-            let Some(spell) = crate::royal_titans::spell_for_add(m, set, owned, &o.combat, id) else {
+            let Some(spell) = crate::royal_titans::spell_for_add(m, set, owned, &o.combat, id)
+            else {
                 complete = false;
                 continue;
             };
@@ -129,7 +145,8 @@ pub fn assess(
         let weight = o.phase_priorities.get(&id).copied().unwrap_or(1).min(10) as f64;
         let progress = crate::encounters::progress_hp(id, style)
             .unwrap_or_else(|| target.skills.get("hp").copied().unwrap_or(100) as f64);
-        let finite = (crate::huey::is_tail(id)
+        let finite = (routine_ranged
+            || crate::huey::is_tail(id)
             || crate::rules::base_style(style) == "Ranged"
                 && (out.burn.is_some() || crate::attack_budget::eclipse_available(m, owned, o)))
             && incoming
@@ -214,7 +231,10 @@ pub fn choose(
         .flatten()
         .filter(|r| r.coverage == coverage)
         .all(|r| r.damage.is_some());
-    let tolerance = if full {
+    let routine_ranged = style == "Ranged" && crate::slayer::routine_ranged(o);
+    let tolerance = if routine_ranged {
+        SLAYER_TIME_TOLERANCE
+    } else if full {
         1.15
     } else if crate::guidance::profile(o).is_some() {
         1.03
@@ -235,6 +255,11 @@ pub fn choose(
         let useful_prayer = crate::prayer::drain_per_minute(0, &o.combat) > 0.0;
         let prayer_tradeoff = useful_prayer && crate::guidance::profile(o).is_some();
         let key = (
+            if routine_ranged {
+                ammo_preference(trials[i][13])
+            } else {
+                0
+            },
             quality,
             if full {
                 row.damage.unwrap_or(f64::INFINITY)
@@ -277,6 +302,8 @@ pub fn cost(
 pub fn summary(o: &Options) -> &'static str {
     if !enabled(o) {
         "Custom priorities"
+    } else if crate::slayer::routine_ranged(o) {
+        "Recommended · practical Slayer ammo"
     } else if crate::guidance::profile(o).is_some() {
         "Recommended · encounter gear roles"
     } else {

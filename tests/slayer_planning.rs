@@ -204,3 +204,90 @@ fn basilisk_protection_uses_a_shield_and_compatible_weapon() {
     );
     assert!(!p.exportable());
 }
+
+#[test]
+fn shaman_ranking_prefers_stocked_broad_bolts_and_keeps_manual_ruby() {
+    let bank = bank(&[11875, 500]);
+    let mut o = options(6766, "Ranged");
+    let routine = planner::plan(&bank, &o);
+    assert_eq!(routine.equipment[3], Some(9185));
+    assert_eq!(routine.equipment[13], Some(11875));
+
+    o.pin_gear("Ranged:13".into(), 9242, true);
+    assert_eq!(planner::plan(&bank, &o).equipment[13], Some(9242));
+    o.remove_gear_override("Ranged:13");
+    o.excluded.extend([11875, 9142]);
+    assert_eq!(planner::plan(&bank, &o).equipment[13], Some(9242));
+}
+
+#[test]
+fn shaman_ranging_can_choose_a_faster_owned_bow() {
+    let bank = bank(&[11875, 500, 12788, 1, 892, 500]);
+    let o = options(6766, "Ranged");
+    let p = planner::plan(&bank, &o);
+    assert_eq!((p.equipment[3], p.equipment[13]), (Some(12788), Some(892)));
+}
+
+#[test]
+fn a_boss_in_the_same_ranged_plan_keeps_boss_ammo_available() {
+    let bank = bank(&[11875, 500]);
+    let mut o = options(8059, "Ranged");
+    assert_eq!(planner::plan(&bank, &o).equipment[13], Some(9242));
+    o.targets.push(Target {
+        id: 6766,
+        style: "Ranged".into(),
+    });
+    assert_eq!(planner::plan(&bank, &o).equipment[13], Some(9242));
+}
+
+#[test]
+fn sunlight_crossbow_beats_rune_at_shamans_with_owned_compatible_bolts() {
+    let mut bank = bank(&[
+        11875, 500, 28869, 1, 28872, 500, 13379, 1, 13381, 1, 13380, 1, 13377, 1, 13378, 1, 2446, 2,
+    ]);
+    let o = options(6766, "Ranged");
+    let p = planner::plan(&bank, &o);
+    assert_eq!(
+        (p.equipment[3], p.equipment[13]),
+        (Some(28869), Some(28872))
+    );
+
+    let target = planner::monster(6766).unwrap();
+    let time = |weapon, ammo| {
+        let mut gear = p.equipment.clone();
+        gear[3] = Some(weapon);
+        gear[13] = Some(ammo);
+        let result = combat::calculate_configured(
+            bank.selected().unwrap(),
+            &gear,
+            "Ranged",
+            target,
+            "",
+            0,
+            &o.combat,
+        )?;
+        let budget = ironbound::attack_budget::for_window(target, &result, &o, &gear)?;
+        Ok::<_, String>((result.attack_ticks, budget.seconds))
+    };
+    let (sunlight_ticks, sunlight_seconds) = time(28869, 28872).unwrap();
+    let (rune_ticks, broad_seconds) = time(9185, 11875).unwrap();
+    let (_, ruby_seconds) = time(9185, 9242).unwrap();
+    assert_eq!((sunlight_ticks, rune_ticks), (3, 5));
+    assert!(sunlight_seconds < broad_seconds && sunlight_seconds < ruby_seconds);
+    println!(
+        "Shaman expected combat time: sunlight {sunlight_seconds:.1}s, broad {broad_seconds:.1}s, ruby {ruby_seconds:.1}s"
+    );
+    assert!(time(28869, 9242).is_err());
+    assert!(time(9185, 28872).is_err());
+
+    bank.members[0].bank.as_mut().unwrap().extend([28878, 500]);
+    assert_eq!(planner::plan(&bank, &o).equipment[13], Some(28878));
+    for (skill, below, required) in [("Ranged", 65, 66), ("Hunter", 49, 50)] {
+        bank.members[0].level_overrides.insert(skill.into(), below);
+        let p = planner::plan(&bank, &o);
+        assert_eq!((p.equipment[3], p.equipment[13]), (Some(9185), Some(11875)));
+        bank.members[0]
+            .level_overrides
+            .insert(skill.into(), required);
+    }
+}

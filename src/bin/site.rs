@@ -5,6 +5,8 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
+#[path = "site/catalog.rs"]
+mod catalog;
 fn run(program: &str, args: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     if !Command::new(program).args(args).status()?.success() {
         return Err(format!("{program} failed").into());
@@ -127,14 +129,29 @@ fn pack_icons() -> Result<(), Box<dyn std::error::Error>> {
         }
         icons.insert(id, encoded);
     }
+    let expected: Vec<i32> = serde_json::from_slice(&fs::read("assets/item-icons.json")?)?;
+    let missing: Vec<_> = expected
+        .into_iter()
+        .filter(|id| !icons.contains_key(id))
+        .collect();
+    if !missing.is_empty() {
+        return Err(format!("Missing or invalid PNG files for public icon IDs {missing:?}").into());
+    }
     let output = serde_json::to_vec(&icons)?;
     if fs::read("assets/item-icons-pack.json").ok().as_deref() != Some(output.as_slice()) {
         fs::write("assets/item-icons-pack.json", output)?;
     }
     Ok(())
 }
-fn inventory_assets() -> Result<(), Box<dyn std::error::Error>> {
+fn inventory_assets(revision: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
     // One public snapshot for every client. Never derive asset requests from a bank.
+    let (reference, directory) = match revision {
+        Some(commit) if commit.len() == 40 && commit.bytes().all(|byte| byte.is_ascii_hexdigit()) => {
+            (commit, format!("static.runelite.net-{commit}"))
+        }
+        Some(_) => return Err("Provide a complete RuneLite static cache commit hash".into()),
+        None => ("refs/heads/gh-pages", "static.runelite.net-gh-pages".into()),
+    };
     let unique = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_nanos();
@@ -155,7 +172,7 @@ fn inventory_assets() -> Result<(), Box<dyn std::error::Error>> {
                 "2",
                 "--max-time",
                 "180",
-                "https://codeload.github.com/runelite/static.runelite.net/tar.gz/refs/heads/gh-pages",
+                &format!("https://codeload.github.com/runelite/static.runelite.net/tar.gz/{reference}"),
                 "-o",
                 archive.to_str().ok_or("Invalid archive path")?,
             ],
@@ -168,7 +185,7 @@ fn inventory_assets() -> Result<(), Box<dyn std::error::Error>> {
                 "--strip-components=3",
                 "-C",
                 extracted.to_str().ok_or("Invalid extraction path")?,
-                "static.runelite.net-gh-pages/cache/item",
+                &format!("{directory}/cache/item"),
             ],
         )?;
         let names: std::collections::BTreeMap<i32, String> =
@@ -207,7 +224,10 @@ fn inventory_assets() -> Result<(), Box<dyn std::error::Error>> {
         for (id, path) in &downloaded {
             total_bytes += fs::copy(path, format!("assets/items/{id}.png"))?;
         }
-        fs::write("assets/item-names.json", serde_json::to_vec(&names)?)?;
+        let mut retained_names: std::collections::BTreeMap<i32, String> =
+            serde_json::from_slice(&fs::read("assets/item-names.json")?)?;
+        retained_names.extend(names);
+        fs::write("assets/item-names.json", serde_json::to_vec(&retained_names)?)?;
         let mut ids: Vec<i32> = fs::read_dir("assets/items")?
             .filter_map(|entry| {
                 entry
@@ -224,7 +244,7 @@ fn inventory_assets() -> Result<(), Box<dyn std::error::Error>> {
         ids.dedup();
         fs::write("assets/item-icons.json", serde_json::to_vec(&ids)?)?;
         pack_icons()?;
-        let missing = names
+        let missing = retained_names
             .keys()
             .filter(|id| **id > 0 && ids.binary_search(id).is_err())
             .count();
@@ -232,7 +252,7 @@ fn inventory_assets() -> Result<(), Box<dyn std::error::Error>> {
             "Cached {} public icons ({total_bytes} PNG bytes); {} total icons and {} public names. {missing} positive named IDs lack an icon. No account data was read.",
             downloaded.len(),
             ids.len(),
-            names.len()
+            retained_names.len()
         );
         Ok(())
     })();
@@ -291,7 +311,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             );
         }
         Some("pack-icons") => pack_icons()?,
-        Some("assets-all" | "assets-inventory") => inventory_assets()?,
+        Some("assets-all" | "assets-inventory") => {
+            inventory_assets(args.get(2).map(String::as_str))?
+        }
+        Some("catalog-check") => catalog::run(&args[2..], false)?,
+        Some("catalog-sync") => catalog::run(&args[2..], true)?,
         Some("compact-monsters") => {
             let raw = fs::read_to_string(args.get(2).ok_or("Provide the public monster catalog")?)?;
             let data: Vec<serde_json::Value> = serde_json::from_str(&raw)?;
@@ -558,6 +582,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "Build profile must be release, verify-release, simulation-release, calibration-release, monster-release or raid-release".into(),
                 );
             }
+            catalog::run(&[], false)?;
             pack_icons()?;
             run(
                 "cargo",

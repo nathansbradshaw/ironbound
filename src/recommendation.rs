@@ -267,6 +267,13 @@ pub fn choose(
                 0.0
             },
             if prayer_tradeoff { -prayer } else { 0 },
+            // The Slayer ammo tolerance should not make raw armour bonuses
+            // outweigh a faster setup when incoming damage is unavailable.
+            if routine_ranged && !full {
+                row.time
+            } else {
+                0.0
+            },
             -defence,
             row.time,
             -prayer,

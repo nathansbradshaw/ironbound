@@ -62,6 +62,7 @@
     {"ids":[28902,28906],"requirements":{"Agility":99,"Attack":99,"Construction":99,"Cooking":99,"Crafting":99,"Defence":99,"Farming":99,"Firemaking":99,"Fishing":99,"Fletching":99,"Herblore":99,"Hitpoints":99,"Hunter":99,"Magic":99,"Mining":99,"Prayer":99,"Ranged":99,"Runecraft":99,"Sailing":99,"Slayer":99,"Smithing":99,"Strength":99,"Thieving":99,"Woodcutting":99}},
     {"ids":[23971,23973,23975,23977,23979,23981,27777,27779,27753,27755,27765,27767,27705,27707,27729,27731,27717,27719,27741,27743,27769,27771,27745,27747,27757,27759,27697,27699,27721,27723,27709,27711,27733,27735,27773,27775,27749,27751,27761,27763,27701,27703,27725,27727,27713,27715,27737,27739],"requirements":{"Agility":50,"Defence":70}},
     {"ids":[31088,31093,31097,31092,31096,31091,31095,31094],"requirements":{"Defence":80,"Magic":80,"Ranged":80,"Strength":80}},
+    {"ids":[31081],"requirements":{"Prayer":50}},
     {"ids":[31106],"requirements":{"Hitpoints":90}},
     {"ids":[8839,8840,8842,11663,11664,11665,13072,13073,24177,24178,24179,24180,24182,24183,24184,24185,26463,26465,26467,26469,26471,26473,26475,26477,27000,27001,27002,27003,27004,27005,27006,27007],"requirements":{"Attack":42,"Defence":42,"Hitpoints":42,"Magic":42,"Prayer":22,"Ranged":42,"Strength":42}},
     {"ids":[22326],"requirements":{"Defence":75}},

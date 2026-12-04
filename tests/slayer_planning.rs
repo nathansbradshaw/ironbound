@@ -291,3 +291,38 @@ fn sunlight_crossbow_beats_rune_at_shamans_with_owned_compatible_bolts() {
             .insert(skill.into(), required);
     }
 }
+
+#[test]
+fn shaman_crossbow_can_use_antler_guard_at_50_prayer() {
+    let mut bank = bank(&[
+        28869, 1, 28872, 500, 31081, 1, 23991, 1, 12610, 1, 13379, 1, 13381, 1, 13380, 1, 13377, 1,
+        13378, 1, 22109, 1,
+    ]);
+    bank.members[0].level_overrides.insert("Ranged".into(), 89);
+    bank.members[0].level_overrides.insert("Prayer".into(), 49);
+    let mut o = options(6766, "Ranged");
+    o.pin_gear("Ranged:3".into(), 28869, true);
+    let before = planner::plan(&bank, &o);
+    assert_ne!(before.equipment[5], Some(31081));
+
+    bank.members[0].level_overrides.insert("Prayer".into(), 50);
+    let after = planner::recalculate(&bank, &o);
+    assert_eq!(
+        (after.equipment[3], after.equipment[5]),
+        (Some(28869), Some(31081))
+    );
+    assert_eq!(planner::plan(&bank, &o).equipment, after.equipment);
+
+    o.pin_gear("Ranged:5".into(), 12610, true);
+    let pinned = planner::recalculate(&bank, &o);
+    assert_eq!(pinned.equipment[5], Some(12610));
+
+    bank.members[0]
+        .bank
+        .as_mut()
+        .unwrap()
+        .extend([29000, 1, 28991, 500]);
+    o.remove_gear_override("Ranged:5");
+    o.pin_gear("Ranged:3".into(), 29000, true);
+    assert_eq!(planner::recalculate(&bank, &o).equipment[5], None);
+}

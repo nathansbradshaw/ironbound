@@ -248,3 +248,88 @@ fn vorkath_packs_separate_elemental_runes_and_reports_missing_stock() {
             .any(|issue| issue.contains("Crumble Undead"))
     );
 }
+
+#[test]
+fn vorkath_packs_and_exports_the_compatible_diamond_switch() {
+    let mut s = bank();
+    s.members[0].bank.as_mut().unwrap().extend([9243, 1000]);
+    for (weapon, ruby, diamond) in [(9185, 9242, 9243), (21012, 21944, 21946)] {
+        let mut o = options();
+        o.targets[0].style = "Ranged".into();
+        o.pin_gear("Ranged:3".into(), weapon, true);
+        o.pin_gear("Ranged:13".into(), ruby, true);
+        let plan = planner::plan(&s, &o);
+        assert_eq!(plan.equipment[13], Some(ruby));
+        let slot = plan
+            .inventory
+            .iter()
+            .position(|item| item.id == diamond)
+            .unwrap();
+        assert_eq!(plan.inventory[slot].quantity, o.combat.ammo_shots);
+        assert!(
+            plan.checks
+                .iter()
+                .any(|c| c.name == "Vorkath bolt switch" && c.state == Some(true))
+        );
+        let exported = ironbound::export::inventory_setup(&plan, &o, "").unwrap();
+        assert!(exported.contains(&format!(r#""id":{diamond},"q":100"#)));
+
+        o.inventory_overrides.insert(slot, 0);
+        let edited = planner::plan(&s, &o);
+        assert!(edited.checks.iter().any(|c| c.name == "Vorkath bolt switch"
+            && c.state == Some(false)
+            && c.detail.contains("0/100")));
+        assert!(edited.exportable());
+    }
+}
+
+#[test]
+fn vorkath_flags_short_bolts_and_uses_owned_protection() {
+    let mut s = bank();
+    s.members[0]
+        .bank
+        .as_mut()
+        .unwrap()
+        .extend([9243, 17, 2452, 1, 12913, 1]);
+    let mut o = options();
+    o.targets[0].style = "Ranged".into();
+    o.pin_gear("Ranged:3".into(), 9185, true);
+    o.pin_gear("Ranged:5".into(), 1540, true);
+    o.pin_gear("Ranged:13".into(), 9242, true);
+    let plan = planner::plan(&s, &o);
+    assert!(
+        plan.inventory
+            .iter()
+            .any(|item| item.id == 9243 && item.quantity == 17)
+    );
+    assert!(
+        plan.checks
+            .iter()
+            .any(|c| c.name == "Vorkath bolt switch" && c.detail.contains("17/100"))
+    );
+    for (id, name) in [
+        (2452, "Vorkath dragonfire protection"),
+        (12913, "Vorkath venom protection"),
+    ] {
+        assert!(plan.inventory.iter().any(|item| item.id == id));
+        assert!(
+            plan.checks
+                .iter()
+                .any(|c| c.name == name && c.state == Some(true))
+        );
+    }
+    o.pin_gear("Ranged:5".into(), 3842, true);
+    assert!(
+        planner::plan(&s, &o)
+            .checks
+            .iter()
+            .any(|c| c.name == "Vorkath dragonfire protection" && c.state == Some(false))
+    );
+    o.targets[0].id = 6766;
+    assert!(
+        !planner::plan(&s, &o)
+            .checks
+            .iter()
+            .any(|c| c.name.starts_with("Vorkath "))
+    );
+}

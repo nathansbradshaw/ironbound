@@ -885,12 +885,45 @@ fn assess_gear_catalog(snapshot: &Snapshot, preferences: &Options) -> Vec<Assess
     }).collect()
 }
 
+static PORTRAITS: OnceLock<BTreeMap<String, String>> = OnceLock::new();
+
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn install_portraits(bytes: &[u8]) -> Result<(), String> {
+    let raw = crate::icon_assets::decompress(bytes)?;
+    let icons: BTreeMap<String, String> = serde_json::from_str(&raw)
+        .map_err(|_| "Could not read boss artwork.")?;
+    if icons.is_empty() || icons.values().any(|data| {
+        !data.starts_with("iVBORw0KGgo")
+            || !data.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+    }) {
+        return Err("Invalid boss artwork.".into());
+    }
+    let _ = PORTRAITS.set(icons);
+    Ok(())
+}
+
 pub fn portrait(entry: &Entry) -> String {
-    static ICONS: OnceLock<BTreeMap<String, String>> = OnceLock::new();
-    let icons = ICONS.get_or_init(|| {
+    portrait_by_name(&entry.name)
+}
+
+pub(crate) fn portrait_by_name(name: &str) -> String {
+    #[cfg(not(target_arch = "wasm32"))]
+    PORTRAITS.get_or_init(|| {
         serde_json::from_str(include_str!("../assets/boss-portraits.json")).expect("boss portraits")
     });
-    icons.get(&entry.name).map(|data| format!(r#"<img src="data:image/png;base64,{data}" alt="" width="96" height="96" loading="lazy">"#)).unwrap_or_else(|| "<span class=\"portrait-missing\" aria-label=\"Artwork unavailable\">?</span>".into())
+    let Some(icons) = PORTRAITS.get() else {
+        return format!(r#"<span data-portrait="{}" aria-hidden="true"></span>"#, esc(name));
+    };
+    icons.get(name).map(|data| format!(r#"<img src="data:image/png;base64,{data}" alt="" width="96" height="96" loading="lazy">"#)).unwrap_or_else(|| "<span class=\"portrait-missing\" aria-label=\"Artwork unavailable\">?</span>".into())
+}
+
+#[test]
+fn browser_portrait_pack_accepts_the_catalog_and_rejects_invalid_images() {
+    let pack = crate::icon_assets::compress(include_bytes!("../assets/boss-portraits.json")).unwrap();
+    install_portraits(&pack).unwrap();
+    let invalid = crate::icon_assets::compress(br#"{"test":"iVBORw0KGgo\" onload=\""}"#).unwrap();
+    assert!(install_portraits(&invalid).is_err());
+    assert!(crate::encounters::catalog().iter().all(|entry| portrait(entry).starts_with("<img ")));
 }
 
 fn esc(s: &str) -> String {

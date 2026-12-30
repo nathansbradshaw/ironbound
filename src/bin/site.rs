@@ -67,6 +67,11 @@ fn copy_runtime_assets() -> Result<(), Box<dyn std::error::Error>> {
         fs::copy(Path::new("assets").join(relative), destination)?;
     }
     let icons = serde_json::from_slice(&fs::read("assets/item-icons-pack.json")?)?;
+    let portraits = fs::read("assets/boss-portraits.json")?;
+    fs::write(
+        target.join("boss-portraits.json.gz"),
+        ironbound::icon_assets::compress(&portraits)?,
+    )?;
     let (core, extra) = ironbound::icon_assets::packs(icons);
     for (name, pack) in [("core", core), ("extra", extra)] {
         let raw = serde_json::to_vec(&pack)?;
@@ -641,6 +646,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 "style.css",
                 "workspace.css",
                 "assets/item-icons-pack.json",
+                "dist/assets/boss-portraits.json.gz",
                 "index.html",
             ] {
                 for byte in fs::read(file)? {
@@ -664,7 +670,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .replace("./style.css",&format!("./style.css?v={version}"))
                 .replace("./workspace.css",&format!("./workspace.css?v={version}"))
                 .replace("./pkg/ironbound.js",&format!("./pkg/ironbound.js?v={version}"))
-                .replace("</head>",&format!("<meta id=\"item-icon-core\" content=\"./assets/item-icons-core.json.gz?v={icon_version}\"><meta id=\"item-icon-pack\" content=\"./assets/item-icons-extra.json.gz?v={icon_version}\"></head>"))
+                .replace("</head>",&format!("<meta id=\"item-icon-core\" content=\"./assets/item-icons-core.json.gz?v={icon_version}\"><meta id=\"item-icon-pack\" content=\"./assets/item-icons-extra.json.gz?v={icon_version}\"><meta id=\"boss-portraits\" content=\"./assets/boss-portraits.json.gz?v={version}\"></head>"))
                 .replace("init().catch",&startup);
             if !index.contains("module_or_path") {
                 return Err(

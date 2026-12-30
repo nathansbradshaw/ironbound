@@ -36,6 +36,19 @@ pub fn equipment() -> &'static [Gear] {
         serde_json::from_str(include_str!("../assets/equipment.json")).expect("bundled equipment")
     })
 }
+// Keep catalog order for score ties and the owned-equipment browser.
+pub(crate) fn gear_in_slot(slot: usize) -> &'static [&'static Gear] {
+    static SLOTS: std::sync::OnceLock<[Vec<&Gear>; SLOT_KEYS.len()]> = std::sync::OnceLock::new();
+    &SLOTS.get_or_init(|| {
+        let mut slots = std::array::from_fn(|_| Vec::new());
+        for item in equipment() {
+            if let Some(index) = SLOT_KEYS.iter().position(|key| *key == item.slot) {
+                slots[index].push(item);
+            }
+        }
+        slots
+    })[slot]
+}
 pub fn gear(id: i32) -> Option<&'static Gear> {
     static INDEX: std::sync::OnceLock<BTreeMap<i32, usize>> = std::sync::OnceLock::new();
     INDEX
@@ -87,9 +100,7 @@ pub fn item_name(id: i32) -> String {
         890 => "Adamant arrow",
         1275 => "Rune pickaxe",
         _ => {
-            return equipment()
-                .iter()
-                .find(|g| g.id == id)
+            return gear(id)
                 .map(|g| {
                     if g.version.is_empty() {
                         g.name.clone()
@@ -230,12 +241,10 @@ pub fn monster(id: i32) -> Option<&'static Monster> {
 impl Target {
     pub fn valid(&self) -> bool {
         crate::rules::STYLES.contains(&self.style.as_str())
-            && monsters().iter().any(|m| m.id == self.id)
+            && monster(self.id).is_some()
     }
     pub fn name(&self) -> String {
-        monsters()
-            .iter()
-            .find(|m| m.id == self.id)
+        monster(self.id)
             .map(|m| m.name.clone())
             .unwrap_or_else(|| "Unknown monster".into())
     }
@@ -556,7 +565,7 @@ pub fn can_use(id: i32, m: &Member) -> bool {
             {
                 return false;
             }
-        } else if !catalog_ids().contains(&id) {
+        } else if !supported_ids(true).contains(&id) {
             return false;
         }
     }
@@ -660,10 +669,18 @@ fn candidates(style: &str, slot: usize, allow_spells: bool) -> Vec<i32> {
     choices.to_vec()
 }
 pub fn catalog_ids() -> BTreeSet<i32> {
-    ["Magic", "Ranged", "Melee"]
-        .into_iter()
-        .flat_map(|style| (0..14).flat_map(move |slot| candidates(style, slot, true)))
-        .collect()
+    supported_ids(true).clone()
+}
+fn supported_ids(allow_spells: bool) -> &'static BTreeSet<i32> {
+    static WITH_SPELLS: std::sync::OnceLock<BTreeSet<i32>> = std::sync::OnceLock::new();
+    static WITHOUT_SPELLS: std::sync::OnceLock<BTreeSet<i32>> = std::sync::OnceLock::new();
+    let ids = if allow_spells { &WITH_SPELLS } else { &WITHOUT_SPELLS };
+    ids.get_or_init(|| {
+        ["Magic", "Ranged", "Melee"]
+            .into_iter()
+            .flat_map(|style| (0..14).flat_map(move |slot| candidates(style, slot, allow_spells)))
+            .collect()
+    })
 }
 #[derive(Clone, Debug)]
 pub struct OwnedTier {
@@ -681,12 +698,12 @@ pub fn owned_tiers(
         return vec![];
     };
     let owned = snapshot.available(false);
+    let ammo = std::cell::OnceCell::new();
     let ids: Vec<_> = if slot == 3 || slot == 13 {
         candidates(style, slot, options.allow_spell_weapons())
     } else {
-        equipment()
+        gear_in_slot(slot)
             .iter()
-            .filter(|g| g.slot == SLOT_KEYS[slot])
             .map(|g| g.id)
             .collect()
     };
@@ -696,10 +713,11 @@ pub fn owned_tiers(
             id: *id,
             usable: can_use(*id, m)
                 && (slot != 13
-                    || (owned.get(id).copied().unwrap_or(0) >= options.combat.ammo_shots && {
-                        let set = equipment_for_style(snapshot, options, style);
-                        crate::rules::ammo_ids(set[3].unwrap_or(0)).contains(id)
-                    })),
+                    || (owned.get(id).copied().unwrap_or(0) >= options.combat.ammo_shots
+                        && ammo.get_or_init(|| {
+                            let set = equipment_for_style(snapshot, options, style);
+                            crate::rules::ammo_ids(set[3].unwrap_or(0))
+                        }).contains(id))),
             excluded: options.item_excluded(*id),
         })
         .collect()
@@ -749,14 +767,13 @@ pub fn equipment_for_style(
     let m = &stock_member;
     let effective = effective_options(options, m, &owned, &observed);
     let options = &effective;
-    let mut set = style_set(style, options.boss, m, &owned, equipment(), options);
+    let mut set = style_set(style, options.boss, m, &owned, options);
     if options.fewer_switches && style != primary_style(options) {
         let primary = style_set(
             primary_style(options),
             options.boss,
             m,
             &owned,
-            equipment(),
             options,
         );
         for slot in [0, 1, 2, 9, 10, 12] {
@@ -868,22 +885,13 @@ fn style_set(
     boss: Boss,
     m: &Member,
     owned: &BTreeMap<i32, u32>,
-    catalog: &[Gear],
     options: &Options,
 ) -> Vec<Option<i32>> {
     let mut set = vec![None; 14];
-    let slot_keys = [
-        "head", "cape", "neck", "weapon", "body", "shield", "", "legs", "", "hands", "feet", "",
-        "ring", "ammo",
-    ];
     let allow_spells = options.allow_spell_weapons();
     for (slot, value) in set.iter_mut().enumerate() {
         *value = candidates(style, slot, allow_spells).into_iter().find(|id| {
-            owned.get(id).copied().unwrap_or(0) > 0
-                && can_use(*id, m)
-                && catalog
-                    .iter()
-                    .any(|g| g.id == *id && g.slot == slot_keys[slot])
+            owned_gear_fits(slot, *id, owned) && can_use(*id, m)
         });
     }
     // Armour and accessories come from the complete owned equipment catalog, not weapon presets.
@@ -891,9 +899,9 @@ fn style_set(
         let current = set[slot]
             .map(|id| equipment_score(id, style))
             .unwrap_or_default();
-        if let Some((id, score)) = catalog
+        if let Some((id, score)) = gear_in_slot(slot)
             .iter()
-            .filter(|g| g.slot == slot_keys[slot] && owned.contains_key(&g.id) && can_use(g.id, m))
+            .filter(|g| owned.contains_key(&g.id) && can_use(g.id, m))
             .map(|g| (g.id, equipment_score(g.id, style)))
             .max_by_key(|(id, score)| (*score, std::cmp::Reverse(*id)))
         {
@@ -940,7 +948,7 @@ fn style_set(
             set[13] = (*id != 0).then_some(*id);
         }
     }
-    refine_dps(&mut set, style, boss, m, owned, catalog, options);
+    refine_dps(&mut set, style, boss, m, owned, options);
     if !options.gear_overrides.contains_key(&format!("{style}:3"))
         && let Some(p) =
             refinement_target(style, boss, options).and_then(crate::quest_bosses::target)
@@ -1103,13 +1111,12 @@ fn refine_dps(
     boss: Boss,
     m: &Member,
     owned: &BTreeMap<i32, u32>,
-    catalog: &[Gear],
     options: &Options,
 ) {
     // Refine ordinary armour and joint set/weapon combinations independently.
     // A one-slot search cannot enter or leave interdependent effects reliably.
     let seeds = crate::set_search::candidates(set, style, m, owned, options);
-    refine_dps_seed(set, style, boss, m, owned, catalog, options);
+    refine_dps_seed(set, style, boss, m, owned, options);
     if seeds.is_empty() {
         return;
     }
@@ -1122,13 +1129,13 @@ fn refine_dps(
                 .gear_overrides
                 .insert(format!("{style}:{slot}"), seed[slot].unwrap_or(0));
         }
-        refine_dps_seed(&mut seed, style, boss, m, owned, catalog, &pinned);
+        refine_dps_seed(&mut seed, style, boss, m, owned, &pinned);
         trials.push(seed);
     }
     let Some(target) = refinement_target(style, boss, options).and_then(monster) else {
         return;
     };
-    let judge_magic = judge_magic_set(style, boss, m, owned, catalog, options);
+    let judge_magic = judge_magic_set(style, boss, m, owned, options);
     let chosen = choose_equipment(
         &trials,
         style,
@@ -1164,7 +1171,6 @@ fn judge_magic_set(
     boss: Boss,
     m: &Member,
     owned: &BTreeMap<i32, u32>,
-    catalog: &[Gear],
     options: &Options,
 ) -> Option<Vec<Option<i32>>> {
     let relevant: Vec<_> = options
@@ -1175,7 +1181,7 @@ fn judge_magic_set(
     (!relevant.is_empty()
         && relevant.iter().all(|t| crate::yama::is_judge_window(t.id))
         && crate::rules::base_style(style) == "Melee")
-        .then(|| style_set("Magic", boss, m, owned, catalog, options))
+        .then(|| style_set("Magic", boss, m, owned, options))
 }
 
 fn choose_equipment(
@@ -1319,7 +1325,6 @@ fn refine_dps_seed(
     boss: Boss,
     m: &Member,
     owned: &BTreeMap<i32, u32>,
-    catalog: &[Gear],
     options: &Options,
 ) {
     let Some(target) = refinement_target(style, boss, options).and_then(monster) else {
@@ -1327,7 +1332,7 @@ fn refine_dps_seed(
     };
     // Judge melee is a separate attack commitment from the main slash set.
     // Magic refinement has no reverse dependency, so this comparison is acyclic.
-    let judge_magic = judge_magic_set(style, boss, m, owned, catalog, options);
+    let judge_magic = judge_magic_set(style, boss, m, owned, options);
     let choose = |trials: &[Vec<Option<i32>>]| {
         choose_equipment(
             trials,
@@ -1361,9 +1366,8 @@ fn refine_dps_seed(
             let ids: Vec<_> = if slot == 3 || slot == 13 {
                 candidates(style, slot, allow_spells)
             } else {
-                catalog
+                gear_in_slot(slot)
                     .iter()
-                    .filter(|g| g.slot == SLOT_KEYS[slot])
                     .map(|g| g.id)
                     .collect()
             };
@@ -1401,11 +1405,9 @@ fn refine_dps_seed(
                     } else if trial[5].is_none()
                         && !options.gear_overrides.contains_key(&format!("{style}:5"))
                     {
-                        trial[5] = catalog
+                        trial[5] = gear_in_slot(5)
                             .iter()
-                            .filter(|g| {
-                                g.slot == "shield" && owned.contains_key(&g.id) && can_use(g.id, m)
-                            })
+                            .filter(|g| owned.contains_key(&g.id) && can_use(g.id, m))
                             .max_by_key(|g| equipment_score(g.id, style))
                             .map(|g| g.id);
                     }
@@ -1679,23 +1681,15 @@ fn plan_uncached(snapshot: &Snapshot, options: &Options, huey_tail_seed: Option<
         return out;
     }
     let owned = planning_stock(snapshot, options);
-    let catalog = equipment();
     let stock_member = member_with_stock(m, &owned);
     let m = &stock_member;
     let profile = crate::guidance::profile(options);
     let observed = snapshot.available(options.shared);
     let effective = effective_options(options, m, &owned, &observed);
     let options = &effective;
-    let allow_spells = options.allow_spell_weapons();
+    let supported = supported_ids(options.allow_spell_weapons());
     out.owned = observed.keys().filter(|id| !options.item_excluded(**id)).count();
-    out.supported = owned
-        .keys()
-        .filter(|id| {
-            ["Magic", "Ranged", "Melee"]
-                .iter()
-                .any(|s| (0..14).any(|slot| candidates(s, slot, allow_spells).contains(id)))
-        })
-        .count();
+    out.supported = owned.keys().filter(|id| supported.contains(id)).count();
     for (skill, minimum) in if options.boss == Boss::Custom {
         vec![]
     } else if options.boss == Boss::Barrows {
@@ -1761,11 +1755,17 @@ fn plan_uncached(snapshot: &Snapshot, options: &Options, huey_tail_seed: Option<
         options.boss,
         m,
         &owned,
-        catalog,
         opening_options.as_ref().unwrap_or(options),
     );
-    let ranged = style_set("Ranged", options.boss, m, &owned, catalog, options);
-    let magic = style_set("Magic", options.boss, m, &owned, catalog, options);
+    let build_style = |style: &str| {
+        if style == primary && opening_options.is_none() {
+            out.equipment.clone()
+        } else {
+            style_set(style, options.boss, m, &owned, options)
+        }
+    };
+    let ranged = build_style("Ranged");
+    let magic = build_style("Magic");
     if let Some(issue) = refinement_target(primary, options.boss, options)
         .and_then(|id| crate::quest_bosses::weapon_requirement(id, &out.equipment, primary))
     {
@@ -1826,10 +1826,11 @@ fn plan_uncached(snapshot: &Snapshot, options: &Options, huey_tail_seed: Option<
             .map(|style| {
                 (
                     style,
-                    if style == primary && opening_options.is_some() {
-                        out.equipment.clone()
-                    } else {
-                        style_set(style, options.boss, m, &owned, catalog, options)
+                    match style {
+                        _ if style == primary => out.equipment.clone(),
+                        "Ranged" => ranged.clone(),
+                        "Magic" => magic.clone(),
+                        _ => build_style(style),
                     },
                 )
             })

@@ -59,6 +59,7 @@ struct State {
     compare_target: Option<i32>,
     edit_equipment: Option<usize>,
     gear_search: String,
+    gear_results: RefCell<Option<GearResults>>,
     incoming_attack: Option<String>,
     encounter_query: String,
     encounter_filter: String,
@@ -189,6 +190,7 @@ impl State {
             compare_target: None,
             edit_equipment: None,
             gear_search: String::new(),
+            gear_results: RefCell::new(None),
             incoming_attack: None,
             encounter_query: String::new(),
             encounter_filter: "For you".into(),
@@ -720,27 +722,57 @@ fn image(id: i32) -> String {
     crate::tooltip::item_icon(id)
 }
 
+async fn fetch_artwork(pack: &str) -> Result<Vec<u8>, JsValue> {
+    let url = document()
+        .get_element_by_id(pack)
+        .and_then(|el| el.get_attribute("content"))
+        .ok_or(JsValue::NULL)?;
+    let response = JsFuture::from(window().fetch_with_str(&url))
+        .await?
+        .dyn_into::<web_sys::Response>()?;
+    if !response.ok() {
+        return Err(JsValue::NULL);
+    }
+    let buffer = JsFuture::from(response.array_buffer()?).await?;
+    Ok(js_sys::Uint8Array::new(&buffer).to_vec())
+}
+
+fn load_portraits() {
+    // One public pack for the entire bestiary, regardless of filters or gear.
+    thread_local! { static REQUESTED: Cell<bool> = const { Cell::new(false) }; }
+    if REQUESTED.with(|requested| requested.replace(true)) {
+        return;
+    }
+    spawn_local(async {
+        let result = fetch_artwork("boss-portraits").await.and_then(|bytes| {
+            crate::bestiary::install_portraits(&bytes).map_err(|_| JsValue::NULL)
+        });
+        if result.is_err() {
+            REQUESTED.with(|requested| requested.set(false));
+            web_sys::console::warn_1(&"Boss artwork unavailable. Reopen the bestiary to retry.".into());
+            return;
+        }
+        // Filters may have changed while fetching. Patch only current cards.
+        if let Ok(pending) = document().query_selector_all("[data-portrait]") {
+            for index in 0..pending.length() {
+                if let Some(el) = pending.item(index).and_then(|n| n.dyn_into::<Element>().ok())
+                    && let Some(name) = el.get_attribute("data-portrait")
+                {
+                    el.set_outer_html(&crate::bestiary::portrait_by_name(&name));
+                }
+            }
+        }
+    });
+}
+
 fn load_item_icons() {
     // Every client receives these same public packs. Equipment and supplies come
     // first; other inventory art follows without recalculating or rerendering.
     spawn_local(async {
         for pack in ["item-icon-core", "item-icon-pack"] {
             let load = async {
-                let url = document()
-                    .get_element_by_id(pack)
-                    .and_then(|el| el.get_attribute("content"))
-                    .ok_or(JsValue::NULL)?;
-                let response = JsFuture::from(window().fetch_with_str(&url))
-                    .await?
-                    .dyn_into::<web_sys::Response>()?;
-                if !response.ok() {
-                    return Err(JsValue::NULL);
-                }
-                let buffer = JsFuture::from(response.array_buffer()?).await?;
-                crate::tooltip::install_compressed_icons(
-                    &js_sys::Uint8Array::new(&buffer).to_vec(),
-                )
-                .map_err(|_| JsValue::NULL)?;
+                let bytes = fetch_artwork(pack).await?;
+                crate::tooltip::install_compressed_icons(&bytes).map_err(|_| JsValue::NULL)?;
                 let pending = document().query_selector_all("[data-item-icon]")?;
                 for index in 0..pending.length() {
                     if let Some(el) = pending
@@ -803,6 +835,9 @@ fn keep_item_tooltip() {
 }
 
 fn dismiss_item_tooltip_later() {
+    if COMPARISON_TRIGGER.with(|trigger| trigger.borrow().is_none()) {
+        return;
+    }
     let version = COMPARISON_DISMISS.with(|v| {
         v.set(v.get().wrapping_add(1));
         v.get()
@@ -1167,7 +1202,13 @@ pub fn start() -> Result<(), JsValue> {
     submit.forget();
     let disclosure = Closure::<dyn FnMut(web_sys::Event)>::new(|e: web_sys::Event| {
         if let Some(el) = e.target().and_then(|t| t.dyn_into::<Element>().ok()) {
-            if el.id() == "death-risk-details" {
+            if el.id() == "owned-tiers" {
+                // A new loadout render replaces this disclosure and its contents.
+                if el.has_attribute("open") && el.query_selector(".owned-tiers").ok().flatten().is_none() {
+                    let html = STATE.with(|state| tier_table(&state.borrow()));
+                    let _ = el.insert_adjacent_html("beforeend", &html);
+                }
+            } else if el.id() == "death-risk-details" {
                 STATE.with(|state| state.borrow_mut().risk_open = el.has_attribute("open"));
             } else if el.id() == "switch-preferences" {
                 STATE.with(|state| {
@@ -3258,9 +3299,9 @@ fn patch_around_edit(
     }
     for (index, node) in fresh_children.iter().enumerate() {
         if index < fresh_index {
-            old.insert_before(&node.clone_node_with_deep(true)?, Some(kept))?;
+            old.insert_before(node, Some(kept))?;
         } else if index > fresh_index {
-            old.append_child(&node.clone_node_with_deep(true)?)?;
+            old.append_child(node)?;
         }
     }
     patch_around_edit(kept, &fresh_children[fresh_index], edit, fresh_edit)
@@ -3297,7 +3338,9 @@ fn render() {
 }
 
 fn render_with_edit(edit: Option<&str>) {
-    STATE.with(|state|{let s=state.borrow();let snapshot=&s.saved.snapshot;let options=&s.saved.options;let plan=s.plan();
+    STATE.with(|state|{let s=state.borrow();let snapshot=&s.saved.snapshot;let options=&s.saved.options;
+    // Search filters the current picker. Every full render rebuilds its inputs.
+    s.gear_results.borrow_mut().take();
     let demo=snapshot.source=="Demo";
     let nav=|(key,label,icon):(&str,&str,i32)|format!("<button class=\"nav-item {}\" data-action=\"tab:{key}\">{}<span>{label}</span>{}</button>",if s.tab==key{"active"}else{""},image(icon),if key=="goals"{format!("<span class=\"nav-count\">{}</span>",s.pins().len())}else{String::new()});
     let mut html=format!(r#"<div class="app-shell"><header class="sidebar"><button class="brand" data-action="tab:bossing" aria-label="Ironbound home"><span>Ironbound<small>IRONMAN BOSSING</small></span></button><nav aria-label="Main navigation">{}{}</nav></header><main class="main"><header class="topbar"><button class="account-pill text-button" data-action="tab:account" aria-label="Manage your account">{}<span>{}</span></button></header>"#,nav(("bossing","Bossing",4151)),nav(("account","Your bank",1712)),image(10828),esc(&snapshot.selected));
@@ -3309,6 +3352,7 @@ fn render_with_edit(edit: Option<&str>) {
     else if s.tab=="account"{html.push_str(&account_page(&s));}
     else if s.shared_setup.is_none()&&!planner::missing_combat_levels(snapshot).is_empty(){html.push_str(&format!("<section class=\"page-heading level-gate\"><h1>Add your combat levels</h1><p>Your bank is loaded. Combat levels are needed before a setup can be recommended.</p>{}</section>",button("tab:account","Add levels or look up your character","button gold")));}
     else{
+        let plan=s.plan();
         html.push_str("<div class=\"encounter-header\">");
         html.push_str(&encounter_detail(&s,&plan));
         if s.bestiary_open||s.building_group||(options.boss==Boss::Custom&&options.targets.is_empty()) {
@@ -3339,7 +3383,7 @@ fn render_with_edit(edit: Option<&str>) {
         }
         html.push_str("</section><div class=\"plan-actions\">");if s.view=="boat" {html.push_str(&button("share","Copy boat setup link","button ghost"));} else {html.push_str(&export_panel(&s,&plan));}html.push_str("</div>");
         if s.shared_setup.is_none(){html.push_str("<div class=\"plan-tools\">");if s.view!="boat" {html.push_str(&efficient_panel(&s,&plan));html.push_str(&budget_comparison(&s));}html.push_str(&named_setups(&s));html.push_str("</div>");}
-        if s.view=="loadout" && s.shared_setup.is_none(){html.push_str("<details class=\"secondary-section\"><summary>All owned gear</summary>");html.push_str(&tier_table(&s));html.push_str("</details>");}
+        if s.view=="loadout" && s.shared_setup.is_none(){html.push_str("<details id=\"owned-tiers\" class=\"secondary-section\"><summary>All owned gear</summary></details>");}
     }
     html.push_str("</div><footer><span>Ironbound — an unofficial OSRS fan site.</span><a href=\"https://oldschool.runescape.wiki/\" target=\"_blank\" rel=\"noreferrer\">OSRS Wiki ↗</a><a href=\"./assets/osrs/NOTICE.txt\" target=\"_blank\" rel=\"noreferrer\">Asset credits</a><span>Starter catalog · 9 Nov 2026</span></footer></main></div>");
     html.push_str("<div id=\"item-explanation\" class=\"item-explanation-tooltip\" role=\"dialog\" aria-label=\"Equipment comparison\" hidden></div>");
@@ -4000,16 +4044,7 @@ fn bank_results(s: &State) -> String {
     } else if query.chars().count() < 2 {
         return "<p>Enter at least two letters or an item ID.</p>".into();
     } else {
-        names
-            .keys()
-            .copied()
-            .chain(
-                quantities
-                    .keys()
-                    .copied()
-                    .filter(|id| !names.contains_key(id)),
-            )
-            .collect()
+        crate::inventory::bank_candidates(&query, member, &quantities)
     };
     let mut matches: Vec<_> = ids
         .into_iter()
@@ -4053,9 +4088,14 @@ fn bank_results(s: &State) -> String {
         }
         .into();
     }
+    let more = matches.len() > LIMIT;
+    if more {
+        matches.select_nth_unstable_by(LIMIT, |a, b| a.0.cmp(&b.0));
+        matches.truncate(LIMIT);
+    }
     matches.sort_unstable_by(|a, b| a.0.cmp(&b.0));
     let mut html = String::from(r#"<ul class="bank-results-list" aria-label="Bank item results">"#);
-    for ((_, _, _, id), name, quantity) in matches.iter().take(LIMIT) {
+    for ((_, _, _, id), name, quantity) in &matches {
         html.push_str(&format!(
             r#"<li><button type="button" data-action="bank-item:{id}">{}<span>{}<small>ID {id}</small></span><span>{}</span></button></li>"#,
             image(*id),
@@ -4068,7 +4108,7 @@ fn bank_results(s: &State) -> String {
         ));
     }
     html.push_str("</ul>");
-    if matches.len() > LIMIT {
+    if more {
         html.push_str("<p>Refine your search to see more items.</p>");
     }
     html
@@ -4249,7 +4289,7 @@ fn encounter_label(options: &Options) -> &str {
         .map(|e| e.name.as_str())
         .unwrap_or(options.boss.name())
 }
-fn bestiary_assessments(s: &State) -> Vec<crate::bestiary::Assessment> {
+fn bestiary_assessments(s: &State) -> std::rc::Rc<[crate::bestiary::Assessment]> {
     if s.shared_setup.is_some() {
         return crate::encounters::catalog()
             .iter()
@@ -4264,7 +4304,7 @@ fn bestiary_assessments(s: &State) -> Vec<crate::bestiary::Assessment> {
             .collect();
     }
     thread_local! {
-        static CACHE: RefCell<Option<(String, Vec<crate::bestiary::Assessment>)>> = const { RefCell::new(None) };
+        static CACHE: RefCell<Option<(String, std::rc::Rc<[crate::bestiary::Assessment]>)>> = const { RefCell::new(None) };
     }
     let key = serde_json::to_string(&(
         &s.saved.snapshot,
@@ -4289,7 +4329,7 @@ fn bestiary_assessments(s: &State) -> Vec<crate::bestiary::Assessment> {
                     )
                 } else {
                     crate::bestiary::assess_catalog(&s.saved.snapshot, &s.saved.options)
-                },
+                }.into(),
             ));
         }
         cache.as_ref().unwrap().1.clone()
@@ -4322,6 +4362,7 @@ fn encounter_catalog(s: &State) -> String {
     {
         return String::new();
     }
+    load_portraits();
     let mut html = format!(
         r#"<section class="encounter-browser"><p>Based on your bank and levels.</p><label><span class="slot-caption">Search encounters</span><input id="encounter-search" type="search" placeholder="Search bosses or raids" value="{}" autocomplete="off"></label><nav class="encounter-filters" aria-label="Encounter categories">"#,
         esc(&s.encounter_query)
@@ -4439,19 +4480,7 @@ fn encounter_results(s: &State) -> String {
     }
     let mut html = String::new();
     for (index, e) in entries {
-        let assessment = if s.shared_setup.is_some() {
-            crate::bestiary::Assessment {
-                readiness: crate::bestiary::Readiness::Unknown,
-                requirements: Default::default(),
-                reason: "Shared setups do not include the sender's bank or levels.".into(),
-                detail: String::new(),
-                wilderness: false,
-                preview: None,
-            }
-        } else {
-            assessments[index].clone()
-        };
-        html.push_str(&crate::bestiary::card(e, index, &assessment));
+        html.push_str(&crate::bestiary::card(e, index, &assessments[index]));
     }
     if html.is_empty() {
         html.push_str(&format!(
@@ -4645,25 +4674,27 @@ fn inventory_choices(s: &State) -> String {
                 .get(&id)
                 .cloned()
                 .unwrap_or_else(|| planner::item_name(id));
+            let normalized = name.to_lowercase();
+            if !normalized.contains(&query) {
+                return None;
+            }
             let category = crate::inventory::category(id, &name);
-            if (!query.is_empty() && !name.to_lowercase().contains(&query))
-                || (s.inventory_filter != "All" && s.inventory_filter != category.label())
-            {
+            if s.inventory_filter != "All" && s.inventory_filter != category.label() {
                 return None;
             }
             let value = crate::supplies::value(category, id, &name, member);
-            Some((category, name, id, quantity, value))
+            Some((category, name, id, quantity, value, normalized))
         })
         .collect();
     choices.sort_by(|a, b| {
         a.0.cmp(&b.0)
             .then_with(|| a.4.compare(&b.4))
-            .then_with(|| a.1.to_lowercase().cmp(&b.1.to_lowercase()))
+            .then_with(|| a.5.cmp(&b.5))
             .then(a.2.cmp(&b.2))
     });
     let mut html = String::new();
     let mut last = None;
-    for (category, name, id, quantity, value) in choices {
+    for (category, name, id, quantity, value, _) in choices {
         if last != Some((category, value.role)) {
             html.push_str(&format!(
                 "<h3 class=\"owned-heading\">{}</h3>",
@@ -4675,7 +4706,7 @@ fn inventory_choices(s: &State) -> String {
             ));
             last = Some((category, value.role));
         }
-        let available = inventory_remaining(&plan, index, id, owned[&id] as u64);
+        let available = inventory_remaining(&plan, index, id, u64::from(quantity));
         html.push_str(&format!(r#"<button class="gear-pick {}" data-action="pick-inventory:{id}" {}>{}<span><strong>{}</strong><small>{}</small><small>{}{available} available</small></span><b>× {quantity}</b></button>"#,if current==Some(id){"selected"}else{""},if available==0{"disabled"}else{""},image(id),esc(&name),esc(if value.detail.is_empty(){category.label()}else{&value.detail}),if current==Some(id){"In this slot · "}else{""}));
     }
     if html.is_empty() {
@@ -4724,7 +4755,12 @@ fn comparison_monster(s: &State) -> Option<&'static planner::Monster> {
         .compare_target
         .filter(|id| targets.contains(id))
         .or_else(|| targets.first().copied())?;
-    planner::monsters().iter().find(|m| m.id == id)
+    planner::monster(id)
+}
+fn spell_stock(s: &State) -> BTreeMap<i32, u32> {
+    let mut owned = s.saved.snapshot.available(s.saved.options.shared);
+    owned.retain(|id, _| !s.saved.options.item_excluded(*id));
+    owned
 }
 fn comparison_spell(
     s: &State,
@@ -4732,12 +4768,19 @@ fn comparison_spell(
     set: &[Option<i32>],
     target: &planner::Monster,
 ) -> &'static str {
-    let mut owned = s.saved.snapshot.available(s.saved.options.shared);
-    owned.retain(|id, _| !s.saved.options.item_excluded(*id));
+    comparison_spell_with_stock(s, member, set, target, &spell_stock(s))
+}
+fn comparison_spell_with_stock(
+    s: &State,
+    member: &account::Member,
+    set: &[Option<i32>],
+    target: &planner::Monster,
+    owned: &BTreeMap<i32, u32>,
+) -> &'static str {
     crate::rules::spell_name_for_target(
         member,
         set,
-        &owned,
+        owned,
         &s.saved.options.combat,
         target,
         s.saved.options.raid_level,
@@ -5900,7 +5943,7 @@ fn combat_panel(s: &State, p: &Plan) -> String {
         .into_iter()
         .filter(|id| priority_ids.insert(*id))
     {
-        if let Some(m) = planner::monsters().iter().find(|m| m.id == id) {
+        if let Some(m) = planner::monster(id) {
             let name = crate::encounters::window(id)
                 .filter(|w| {
                     id < 100_000 && w.damage_model != crate::encounters::DamageModel::Standard
@@ -6359,6 +6402,7 @@ fn tier_table(s: &State) -> String {
         return String::new();
     };
     let target = comparison_monster(s);
+    let stock = spell_stock(s);
     let mut html = format!(
         r#"<section class="owned-tiers"><h2>Your bank: equipment tiers</h2><p>{style} · click an owned item to use it. Rows compare one slot at a time with the other equipment held fixed.</p><p>When DPS is supported, choices are sorted by calculated DPS against the selected monster. Otherwise the reviewed starter order is shown. This is not a global best-in-slot search.</p><table class="wiki-table"><thead><tr><th>Slot</th><th>Owned choices, best supported DPS first</th></tr></thead><tbody>"#
     );
@@ -6368,11 +6412,7 @@ fn tier_table(s: &State) -> String {
             .map(|g| {
                 let mut trial = set.clone();
                 trial[slot] = Some(g.id);
-                if slot == 3
-                    && planner::equipment()
-                        .iter()
-                        .any(|e| e.id == g.id && e.two_handed)
-                {
+                if slot == 3 && planner::is_two_handed(g.id) {
                     trial[5] = None;
                 }
                 let dps = if g.usable && !g.excluded {
@@ -6383,7 +6423,7 @@ fn tier_table(s: &State) -> String {
                                 &trial,
                                 style,
                                 m,
-                                comparison_spell(s, member, &trial, m),
+                                comparison_spell_with_stock(s, member, &trial, m, &stock),
                                 s.saved.options.raid_level,
                                 &s.saved.options.combat,
                             )
@@ -7376,6 +7416,7 @@ fn update_gear_ranking(id: &str, value: &str) {
             return;
         }
         s.ranking_draft = Some(preferences);
+        s.gear_results.borrow_mut().take();
         refresh_gear_choices(&s);
         for prefix in ["rank", "plan-rank"] {
             if let Some(note) = document().get_element_by_id(&format!("{prefix}-status")) {
@@ -7463,6 +7504,11 @@ fn refresh_gear_choices(s: &State) {
     }
 }
 
+struct GearResults {
+    rows: Vec<GearChoice>,
+    unavailable: Vec<&'static str>,
+}
+
 struct GearChoice {
     gear: &'static planner::Gear,
     usable: bool,
@@ -7509,15 +7555,18 @@ fn ranked_gear(s: &State) -> (Vec<GearChoice>, Vec<&'static str>) {
     let set = planned_style(s, &p, style);
     let owned = s.saved.snapshot.available(s.saved.options.shared);
     let options = &s.saved.options;
+    let target = comparison_monster(s);
+    let stock = spell_stock(s);
     let practical = [3, 13].contains(&slot)
         && style == "Ranged"
         && s.ranking_draft.is_none()
         && crate::recommendation::enabled(options)
         && crate::slayer::routine_ranged(options);
     // Rank the entire usable pool. Searching must not change scores or relative order.
-    let mut items: Vec<_> = planner::equipment()
+    let mut items: Vec<_> = planner::gear_in_slot(slot)
         .iter()
-        .filter(|g| g.slot == planner::SLOT_KEYS[slot] && owned.get(&g.id).is_some_and(|n| *n > 0))
+        .copied()
+        .filter(|g| owned.get(&g.id).is_some_and(|n| *n > 0))
         .map(|g| {
             let compatible = slot != 13
                 || set[3].and_then(crate::rules::weapon).is_none_or(|rule| {
@@ -7576,7 +7625,7 @@ fn ranked_gear(s: &State) -> (Vec<GearChoice>, Vec<&'static str>) {
                         let evaluate = |id| {
                             let mut set = trial.clone();
                             set[13] = Some(id);
-                            comparison_monster(s)
+                            target
                                 .and_then(|target| {
                                     combat::calculate_configured(
                                         member,
@@ -7598,13 +7647,13 @@ fn ranked_gear(s: &State) -> (Vec<GearChoice>, Vec<&'static str>) {
                 }
             }
             let calculation = if usable {
-                comparison_monster(s).map(|target| {
+                target.map(|target| {
                     combat::calculate_configured(
                         member,
                         &trial,
                         trial_style,
                         target,
-                        comparison_spell(s, member, &trial, target),
+                        comparison_spell_with_stock(s, member, &trial, target, &stock),
                         s.saved.options.raid_level,
                         &s.saved.options.combat,
                     )
@@ -7733,13 +7782,17 @@ fn gear_choices(s: &State) -> (String, bool) {
     let set = planned_style(s, &p, style);
     let owned = s.saved.snapshot.available(s.saved.options.shared);
     let query = s.gear_search.trim().to_lowercase();
-    let (items, unavailable) = ranked_gear(s);
+    let mut results = s.gear_results.borrow_mut();
+    let GearResults { rows: items, unavailable } = results.get_or_insert_with(|| {
+        let (rows, unavailable) = ranked_gear(s);
+        GearResults { rows, unavailable }
+    });
     let show_slayer_time = items.iter().any(|row| row.slayer_seconds.is_some());
     let items: Vec<_> = items
-        .into_iter()
+        .iter()
         .filter(|row| row.matches_search(&query))
         .collect();
-    let can_equip_top = items.iter().any(GearChoice::is_ranked);
+    let can_equip_top = items.iter().any(|row| row.is_ranked());
     let ranking_label = if show_slayer_time {
         "expected attack time"
     } else {
@@ -7841,6 +7894,8 @@ fn bis_scale(s: &State) -> String {
     if choices.is_empty() {
         return String::new();
     }
+    let target = comparison_monster(s);
+    let stock = spell_stock(s);
     let mut html = String::from(
         "<h3>BIS & upgrade scale</h3><p class=\"picker-note\">Reviewed main-game progression examples. Exact order depends on your target, attack style and other gear; this is not a global BIS proof. Unowned items can become upgrade goals.</p><div class=\"bis-items\">",
     );
@@ -7850,14 +7905,14 @@ fn bis_scale(s: &State) -> String {
     {
         let have = owned.contains_key(&g.id);
         let trial = trial_gear(&set, slot, g.id);
-        let dps = comparison_monster(s)
+        let dps = target
             .and_then(|m| {
                 combat::calculate_configured(
                     member,
                     &trial,
                     style,
                     m,
-                    comparison_spell(s, member, &trial, m),
+                    comparison_spell_with_stock(s, member, &trial, m, &stock),
                     s.saved.options.raid_level,
                     &s.saved.options.combat,
                 )

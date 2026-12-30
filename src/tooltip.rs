@@ -1,6 +1,6 @@
 //! Escaped item comparisons. Fixed public icon packs arrive in two stages.
 use crate::{alternatives::Alternative, planner};
-use std::{collections::BTreeMap, io::Read, sync::RwLock};
+use std::{collections::BTreeMap, sync::RwLock};
 
 fn esc(text: &str) -> String {
     text.replace('&', "&amp;")
@@ -13,21 +13,13 @@ fn esc(text: &str) -> String {
 static ICONS: RwLock<BTreeMap<i32, String>> = RwLock::new(BTreeMap::new());
 
 pub fn install_icons(raw: &str) -> Result<(), serde_json::Error> {
-    let icons: BTreeMap<i32, String> = serde_json::from_str(raw)?;
-    ICONS.write().expect("icon cache").extend(icons);
+    let mut icons: BTreeMap<i32, String> = serde_json::from_str(raw)?;
+    ICONS.write().expect("icon cache").append(&mut icons);
     Ok(())
 }
 
 pub fn install_compressed_icons(bytes: &[u8]) -> Result<(), String> {
-    const MAX_BYTES: u64 = 32_000_000;
-    let mut raw = String::new();
-    flate2::read::GzDecoder::new(bytes)
-        .take(MAX_BYTES + 1)
-        .read_to_string(&mut raw)
-        .map_err(|_| "Could not decompress item artwork.")?;
-    if raw.len() as u64 > MAX_BYTES {
-        return Err("Item artwork exceeds the public pack limit.".into());
-    }
+    let raw = crate::icon_assets::decompress(bytes)?;
     install_icons(&raw).map_err(|_| "Could not read item artwork.".into())
 }
 

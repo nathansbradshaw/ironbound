@@ -299,14 +299,39 @@ pub fn add_pairs(out: &mut BTreeMap<i32, u32>, pairs: &[i64]) {
     }
 }
 
+// Index 0 is level 1. Keep the level 100 threshold for xp_for_level,
+// while playable levels stop at 99. Round only after summing the points.
+fn xp_thresholds() -> &'static [u64; 100] {
+    static XP: std::sync::OnceLock<[u64; 100]> = std::sync::OnceLock::new();
+    XP.get_or_init(|| {
+        let mut points = 0;
+        std::array::from_fn(|n| {
+            if n > 0 {
+                points += (n as f64 + 300.0 * 2f64.powf(n as f64 / 7.0)).floor() as u64;
+            }
+            points / 4
+        })
+    })
+}
 pub fn xp_for_level(level: u32) -> u64 {
-    (1..level.min(100))
-        .map(|n| (n as f64 + 300.0 * 2f64.powf(n as f64 / 7.0)).floor() as u64)
-        .sum::<u64>()
-        / 4
+    xp_thresholds()[(level.clamp(1, 100) - 1) as usize]
 }
 pub fn level_for_xp(xp: u64) -> u32 {
-    (1..=99).rev().find(|l| xp >= xp_for_level(*l)).unwrap_or(1)
+    xp_thresholds()[..99].partition_point(|&threshold| threshold <= xp) as u32
+}
+
+// The imported quest array uses numeric ID order and skips hidden quests.
+fn quest_names() -> &'static [String] {
+    static NAMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let quests: BTreeMap<u32, Value> =
+            serde_json::from_str(include_str!("../assets/quests.json")).expect("bundled quests");
+        quests
+            .into_values()
+            .filter(|v| v.get("hidden") != Some(&Value::Bool(true)))
+            .map(|v| v["name"].as_str().expect("quest name").to_owned())
+            .collect()
+    })
 }
 impl Member {
     pub fn bank_quantities(&self) -> BTreeMap<i32, u32> {
@@ -419,16 +444,9 @@ impl Member {
         if let Some(state) = self.quest_overrides.get(name) {
             return Some(*state);
         }
-        let map: BTreeMap<u32, Value> =
-            serde_json::from_str(include_str!("../assets/quests.json")).ok()?;
-        let ids: Vec<_> = map
-            .iter()
-            .filter(|(_, v)| v.get("hidden") != Some(&Value::Bool(true)))
-            .collect();
-        let index = ids
-            .iter()
-            .position(|(_, v)| v["name"].as_str() == Some(name))?;
-        self.quests.as_ref()?.get(index).copied()
+        let states = self.quests.as_ref()?;
+        let index = quest_names().iter().position(|quest| quest == name)?;
+        states.get(index).copied()
     }
 }
 
@@ -448,12 +466,9 @@ pub fn demo() -> Snapshot {
     ] {
         skills[SKILLS.iter().position(|n| *n == s).unwrap()] = xp_for_level(l);
     }
-    let quests: BTreeMap<u32, Value> =
-        serde_json::from_str(include_str!("../assets/quests.json")).unwrap();
-    let states = quests
-        .values()
-        .filter(|v| v.get("hidden") != Some(&Value::Bool(true)))
-        .map(|v| {
+    let states = quest_names()
+        .iter()
+        .map(|name| {
             if [
                 "Priest in Peril",
                 "Underground Pass",
@@ -464,7 +479,7 @@ pub fn demo() -> Snapshot {
                 "Dragon Slayer I",
                 "Lost City",
             ]
-            .contains(&v["name"].as_str().unwrap_or(""))
+            .contains(&name.as_str())
             {
                 2
             } else {
@@ -493,4 +508,22 @@ pub fn demo() -> Snapshot {
         fetched_at: "Example account · not connected".into(),
         source: "Demo".into(),
     }
+}
+
+#[test]
+fn xp_table_matches_formula_at_every_boundary() {
+    assert_eq!(xp_for_level(0), 0);
+    for level in 1..=100 {
+        let threshold = (1..level)
+            .map(|n| (n as f64 + 300.0 * 2f64.powf(n as f64 / 7.0)).floor() as u64)
+            .sum::<u64>()
+            / 4;
+        assert_eq!(xp_for_level(level), threshold);
+        assert_eq!(level_for_xp(threshold), level.min(99));
+        if level > 1 {
+            assert_eq!(level_for_xp(threshold - 1), level - 1);
+        }
+    }
+    assert_eq!(level_for_xp(u64::MAX), 99);
+    assert_eq!(xp_for_level(u32::MAX), xp_for_level(100));
 }
